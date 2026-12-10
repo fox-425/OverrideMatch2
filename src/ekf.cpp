@@ -46,7 +46,7 @@ namespace EKF {
 
     // Innovation covariance
     Eigen::Matrix<double, 5, 5> S = H * P * H.transpose() + R;
-    Eigen::Matrix<double, 5, 5> K = P * H.transpose() * S.inverse();
+    Eigen::Matrix<double, 3, 5> K = P * H.transpose() * S.inverse();
 
     // State correction
     state += K * innovation;

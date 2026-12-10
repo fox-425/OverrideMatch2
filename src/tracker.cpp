@@ -10,7 +10,7 @@ namespace Tracker {
       Odom::update();
 
       // get covariance
-      EKF::update(Odom::dx, Odom::dy, Odom::dRads);
+      EKF::update(Odom::dPose(0), Odom::dPose(1), Odom::dPose(2));
       EKF::updateRead(imu.get_rotation() * M_PI / 180.0);
 
       // set pose values

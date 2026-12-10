@@ -3,291 +3,176 @@
 #include "odom.h"
 #include "pid.h"
 
+/*
+#include "config.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <optional>
+*/
+
 namespace Move {
+  /*
+  // HoloLib movement design reference. This draft uses the project's PID,
+  // drive mixer, and localization pose convention.
+  // https://github.com/calhighrobotics/HoloLib/blob/ec59af61f62c9bbfc7e0c0f5f26edd171b88a885/src/motions/move_to_pose.cpp
+  // https://github.com/calhighrobotics/HoloLib/blob/ec59af61f62c9bbfc7e0c0f5f26edd171b88a885/src/motions/turn_to_heading.cpp
+  namespace {
 
-    static double clamp(
-        double value,
-        double minimum,
-        double maximum
-    ) {
-        return std::max(
-            minimum,
-            std::min(maximum, value)
-        );
+  constexpr double pi = 3.14159265358979323846;
+  constexpr double degrees_per_radian = 180.0 / pi;
+  constexpr std::uint32_t settle_ms = 100;
+
+  enum class Motion { point, pose, turn };
+
+  struct BrakeOnExit {
+    ~BrakeOnExit() { Drive::brake(); }
+  };
+
+  bool validPose(const localization::Pose& pose) {
+    return std::isfinite(pose.x) && std::isfinite(pose.y) && std::isfinite(pose.theta);
+  }
+
+  void sendDrive(double field_x, double field_y, double ccw, double heading, double limit) {
+    // Cap translation by vector length so diagonal motion keeps its direction.
+    const double speed = std::hypot(field_x, field_y);
+    if (speed > limit) {
+      field_x *= limit / speed;
+      field_y *= limit / speed;
     }
 
-    static double wrap180(double angle) {
+    // Rotate the field commands into the robot frame. Drive uses a
+    // clockwise turn command and wheel order M1, M2, M3, M4.
+    const double cosine = std::cos(heading);
+    const double sine = std::sin(heading);
+    const double right = field_x * cosine + field_y * sine;
+    const double forward = field_y * cosine - field_x * sine;
+    const double clockwise = -std::clamp(ccw, -limit, limit);
+    const std::array<double, 4> wheels{
+      forward + right + clockwise,
+      forward - right - clockwise,
+      forward - right + clockwise,
+      forward + right - clockwise
+    };
 
-        while (angle > 180)
-            angle -= 360;
+    // Scale all four wheels together when translation and rotation saturate.
+    const double peak = std::max({
+      std::abs(wheels[0]), std::abs(wheels[1]), std::abs(wheels[2]), std::abs(wheels[3])
+    });
+    const double wheel_scale = peak > limit ? limit / peak : 1.0;
+    const double millivolts = wheel_scale * Config::DRIVE_MAX_VOLTAGE / MOVE_MAX_OUTPUT;
+    Drive::mv(
+      static_cast<float>(wheels[0] * millivolts),
+      static_cast<float>(wheels[1] * millivolts),
+      static_cast<float>(wheels[2] * millivolts),
+      static_cast<float>(wheels[3] * millivolts)
+    );
+  }
 
-        while (angle < -180)
-            angle += 360;
-
-        return angle;
+  Result runMotion(
+    Motion motion,
+    const localization::Pose& target,
+    const PoseReader& read_pose,
+    const Options& options
+  ) {
+    const BrakeOnExit brake_on_exit;
+    if (!validPose(target) || !std::isfinite(options.max_power)
+        || options.max_power <= 0.0f || options.timeout_ms == 0) {
+      return Result::invalid_target;
     }
 
-    static void slew(
-        double& output,
-        double target
-    ) {
-
-        if (target > output + MOVE_SLEW)
-            output += MOVE_SLEW;
-
-        else if (target < output - MOVE_SLEW)
-            output -= MOVE_SLEW;
-
-        else
-            output = target;
+    const std::uint32_t started = pros::millis();
+    localization::Pose current{};
+    if (!read_pose || !read_pose(current) || !validPose(current)) {
+      return Result::pose_unavailable;
     }
 
-    static void fieldToRobot(
-        double fieldX,
-        double fieldY,
-        double heading,
-        double& robotX,
-        double& robotY
-    ) {
+    // Choose the nearest continuous target once, leaving the measured
+    // heading unwrapped through the whole move.
+    const double goal_theta = motion == Motion::point
+      ? current.theta
+      : current.theta + std::remainder(target.theta - current.theta, 2.0 * pi);
+    const double limit = std::min<double>(options.max_power, MOVE_MAX_OUTPUT);
 
-        double angle = heading * M_PI / 180.0;
+    // Use the existing PID tunings. Translation errors are inches and
+    // the turn controller uses degrees.
+    const float move_kp = static_cast<float>(MOVE_KP);
+    const float move_ki = static_cast<float>(MOVE_KI);
+    const float move_kd = static_cast<float>(MOVE_KD);
+    PID x_pid(0.0f, move_kp, move_ki, move_kd, false);
+    PID y_pid(0.0f, move_kp, move_ki, move_kd, false);
+    PID turn_pid(
+      0.0f, static_cast<float>(TURN_KP), static_cast<float>(TURN_KI),
+      static_cast<float>(TURN_KD), false
+    );
+    std::optional<std::uint32_t> settled_since;
+    const bool translate = motion != Motion::turn;
 
-        robotX =
-            fieldX * cos(angle) -
-            fieldY * sin(angle);
+    for (;;) {
+      const std::uint32_t now = pros::millis();
+      if (now - started >= options.timeout_ms) {
+        return Result::timed_out;
+      }
 
-        robotY =
-            fieldX * sin(angle) +
-            fieldY * cos(angle);
-    }
+      const double x_error = translate ? target.x - current.x : 0.0;
+      const double y_error = translate ? target.y - current.y : 0.0;
+      const double turn_error = (goal_theta - current.theta) * degrees_per_radian;
+      const double max_error = std::numeric_limits<float>::max();
+      if (!std::isfinite(x_error) || !std::isfinite(y_error) || !std::isfinite(turn_error)
+          || std::max({std::abs(x_error), std::abs(y_error), std::abs(turn_error)}) > max_error) {
+        return Result::invalid_target;
+      }
 
-    void turnToHeading(
-        double target,
-        int timeout
-    ) {
-
-        PID pid(TURN_KP, TURN_KI, TURN_KD);
-
-        uint32_t start = pros::millis();
-
-        int settled = 0;
-
-        while (
-            pros::millis() - start < timeout
-        ) {
-
-            double heading =
-                Odom::getPose().theta;
-
-            double error =
-                wrap180(target - heading);
-
-            double output =
-                clamp(pid.compute(error), -100, 100);
-
-            Drive::set(0, 0, output);
-
-            if (fabs(error) < TURN_TOLERANCE) {
-                settled++;
-            } else {
-                settled = 0;
-            }
-
-            if (settled >= 8)
-                break;
-
-            pros::delay(MOVE_LOOP_DELAY);
+      // Require translation and heading to stay within tolerance together.
+      if (std::hypot(x_error, y_error) <= MOVE_TOLERANCE
+          && std::abs(turn_error) <= TURN_TOLERANCE) {
+        if (!settled_since) {
+          settled_since = now;
         }
-
-        Drive::stop();
-    }
-
-    void turnToPoint(
-        double x,
-        double y,
-        int timeout
-    ) {
-
-        light::Pose pose = Odom::getPose();
-
-        double dx = x - pose.x;
-        double dy = y - pose.y;
-
-        // Heading zero points along +Y.
-        double target =
-            atan2(-dx, dy) * 180.0 / M_PI;
-
-        turnToHeading(target, timeout);
-    }
-
-    void moveToPoint(
-        double targetX,
-        double targetY,
-        int timeout,
-        double maxSpeed
-    ) {
-
-        moveToPose(
-            targetX,
-            targetY,
-            Odom::getPose().theta,
-            timeout,
-            maxSpeed
-        );
-    }
-
-    void moveToPose(
-        double targetX,
-        double targetY,
-        double targetHeading,
-        int timeout,
-        double maxSpeed
-    ) {
-
-        PID xPID(MOVE_KP, MOVE_KI, MOVE_KD);
-        PID yPID(MOVE_KP, MOVE_KI, MOVE_KD);
-        PID hPID(TURN_KP, TURN_KI, TURN_KD);
-
-        uint32_t start = pros::millis();
-
-        double outputX = 0;
-        double outputY = 0;
-        double outputH = 0;
-
-        int settled = 0;
-
-        while (
-            pros::millis() - start < timeout
-        ) {
-
-            light::Pose pose =
-                Odom::getPose();
-
-            double errorX =
-                targetX - pose.x;
-
-            double errorY =
-                targetY - pose.y;
-
-            double errorH =
-                wrap180(targetHeading - pose.theta);
-
-            double fieldX =
-                clamp(
-                    xPID.compute(errorX),
-                    -maxSpeed,
-                    maxSpeed
-                );
-
-            double fieldY =
-                clamp(
-                    yPID.compute(errorY),
-                    -maxSpeed,
-                    maxSpeed
-                );
-
-            double robotX;
-            double robotY;
-
-            fieldToRobot(
-                fieldX,
-                fieldY,
-                pose.theta,
-                robotX,
-                robotY
-            );
-
-            double rotation =
-                clamp(
-                    hPID.compute(errorH),
-                    -100,
-                    100
-                );
-
-            slew(outputX, robotX);
-            slew(outputY, robotY);
-            slew(outputH, rotation);
-
-            Drive::set(
-                outputY,
-                outputX,
-                outputH
-            );
-
-            double distance =
-                sqrt(
-                    errorX * errorX +
-                    errorY * errorY
-                );
-
-            if (
-                distance < MOVE_TOLERANCE &&
-                fabs(errorH) < TURN_TOLERANCE
-            ) {
-                settled++;
-            } else {
-                settled = 0;
-            }
-
-            if (settled >= 8)
-                break;
-
-            pros::delay(MOVE_LOOP_DELAY);
+        if (now - *settled_since >= settle_ms) {
+          return Result::reached;
         }
+      } else {
+        settled_since.reset();
+      }
 
-        Drive::stop();
+      const auto tick = static_cast<std::int32_t>(now);
+      const double x = x_pid.update(tick, static_cast<float>(-x_error)).out;
+      const double y = y_pid.update(tick, static_cast<float>(-y_error)).out;
+      const double ccw = turn_pid.update(tick, static_cast<float>(-turn_error)).out;
+      if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(ccw)) {
+        return Result::invalid_target;
+      }
+      sendDrive(x, y, ccw, current.theta, limit);
+      pros::delay(MOVE_LOOP_DELAY);
+
+      if (!read_pose(current) || !validPose(current)) {
+        return Result::pose_unavailable;
+      }
     }
+  }
 
-    void driveDistance(
-        double distance,
-        double heading,
-        int timeout
-    ) {
+  } // namespace
 
-        double angle =
-            heading * M_PI / 180.0;
+  Result moveToPoint(double x, double y, const PoseReader& read_pose, const Options& options) {
+    return runMotion(Motion::point, {x, y, 0.0}, read_pose, options);
+  }
 
-        light::Pose start =
-            Odom::getPose();
+  Result moveToPose(
+    double x,
+    double y,
+    double theta,
+    const PoseReader& read_pose,
+    const Options& options
+  ) {
+    return runMotion(Motion::pose, {x, y, theta}, read_pose, options);
+  }
 
-        double targetX =
-            start.x + distance * sin(angle);
-
-        double targetY =
-            start.y + distance * cos(angle);
-
-        moveToPose(
-            targetX,
-            targetY,
-            heading,
-            timeout
-        );
-    }
-
-    void strafeDistance(
-        double distance,
-        double heading,
-        int timeout
-    ) {
-
-        double angle =
-            heading * M_PI / 180.0;
-
-        light::Pose start =
-            Odom::getPose();
-
-        double targetX =
-            start.x + distance * cos(angle);
-
-        double targetY =
-            start.y - distance * sin(angle);
-
-        moveToPose(
-            targetX,
-            targetY,
-            heading,
-            timeout
-        );
-    }
+  Result turnToHeading(double theta, const PoseReader& read_pose, const Options& options) {
+    return runMotion(Motion::turn, {0.0, 0.0, theta}, read_pose, options);
+  }
+  */
 
 }

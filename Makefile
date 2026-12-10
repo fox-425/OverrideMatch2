@@ -16,6 +16,9 @@ WARNFLAGS+=
 EXTRA_CFLAGS=
 EXTRA_CXXFLAGS=
 EXTRA_CXXFLAGS += -I$(INCDIR)
+EXTRA_CXXFLAGS += -mcpu=cortex-a9
+EXTRA_CXXFLAGS += -mfpu=neon-fp16
+EXTRA_CXXFLAGS += -mfloat-abi=hard
 
 # Set to 1 to enable hot/cold linking
 USE_PACKAGE:=1

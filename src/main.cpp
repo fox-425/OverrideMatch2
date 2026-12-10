@@ -1,28 +1,6 @@
 #include "main.h"
+#include "drive.h"
 
-#ifndef __ARM_NEON__
-#error NEON is not enabled
-#endif
-
-#include <arm_neon.h>
-
-void test() {
-	float32x4_t a = vdupq_n_f32(1.0f);
-}
-
-pros::Motor M1(18);
-pros::Motor M2(8);
-pros::Motor M3(10);
-pros::Motor M4(20);
-pros::Motor MC1(-16);
-pros::Motor MC2(6);
-pros::Motor MC3(-7);
-pros::Motor MB1(1);
-pros::Motor MB2(-11);
-pros::Rotation R1(19);
-pros::Rotation R2(9);
-
-pros::Controller primary(pros::E_CONTROLLER_MASTER);
 
 /**
  * Runs initialization code. This occurs as soon as the program is started.
@@ -31,21 +9,23 @@ pros::Controller primary(pros::E_CONTROLLER_MASTER);
  * to keep execution time for this mode under a few seconds.
  */
 void initialize() {
-	MC1.set_encoder_units(pros::E_MOTOR_ENCODER_ROTATIONS);
-	MC2.set_encoder_units(pros::E_MOTOR_ENCODER_ROTATIONS);
-	MC3.set_encoder_units(pros::E_MOTOR_ENCODER_ROTATIONS);
-	MB1.set_encoder_units(pros::E_MOTOR_ENCODER_DEGREES);
-	MB2.set_encoder_units(pros::E_MOTOR_ENCODER_DEGREES);
-	MC1.tare_position();
-	MC2.tare_position();
-	MC3.tare_position();
-	MC1.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
-	MC2.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
-	MC3.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
-	MB1.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
-	MB2.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
-	MB1.brake();
-	MB2.brake();
+	Drive::MC1.set_encoder_units(pros::E_MOTOR_ENCODER_ROTATIONS);
+	Drive::MC2.set_encoder_units(pros::E_MOTOR_ENCODER_ROTATIONS);
+	Drive::MC3.set_encoder_units(pros::E_MOTOR_ENCODER_ROTATIONS);
+	Drive::MB1.set_encoder_units(pros::E_MOTOR_ENCODER_DEGREES);
+	Drive::MB2.set_encoder_units(pros::E_MOTOR_ENCODER_DEGREES);
+	Drive::MC1.tare_position();
+	Drive::MC2.tare_position();
+	Drive::MC3.tare_position();
+	Drive::MC1.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
+	Drive::MC2.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
+	Drive::MC3.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
+	Drive::MB1.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
+	Drive::MB2.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
+	Drive::MB1.brake();
+	Drive::MB2.brake();
+
+	pros::Task driveTask(Drive::initBar);
 }
 
 /**
@@ -94,55 +74,18 @@ void autonomous() {}
  */
 void opcontrol() {
 	while(true) {
-		bool R1 = primary.get_digital(pros::E_CONTROLLER_DIGITAL_R1);
-		bool R2 = primary.get_digital(pros::E_CONTROLLER_DIGITAL_R2);
-		bool L1 = primary.get_digital(pros::E_CONTROLLER_DIGITAL_L1);
-		bool B2 = primary.get_digital(pros::E_CONTROLLER_DIGITAL_RIGHT);
-		bool Y = primary.get_digital(pros::E_CONTROLLER_DIGITAL_Y);
-
-		if (R1 && !R2) {
-			MC1.set_current_limit(2500);
-			MC2.set_current_limit(2500);
-			MC3.set_current_limit(2500);
-			MC1.move_voltage(12000);
-			MC2.move_voltage(12000);
-			MC3.move_voltage(12000);
-		} else if (R2 && !R1) {
-			MC1.set_current_limit(1500);
-			MC2.set_current_limit(1500);
-			MC3.set_current_limit(1500);
-			MC1.move_voltage(-12000);
-			MC2.move_voltage(-12000);
-			MC3.move_voltage(-12000);
-		} else if (L1) {
-			MC3.set_current_limit(2500);
-			MC3.move_voltage(-12000);
-		} else {
-			MC1.brake();
-			MC2.brake();
-			MC3.brake();
-		}
-
-		if (B2 && !Y) {
-			MB1.move_voltage(12000);
-			MB2.move_voltage(12000);
-		} else if (Y && !B2) {
-			MB1.move_voltage(-12000);
-			MB2.move_voltage(-12000);
-		} else {
-			MB1.brake();
-			MB2.brake();
-		}
-
-		double ext = (MC1.get_position()+MC2.get_position())/2.0*0.25*8;
-		double ang = (MB1.get_position()+MB2.get_position())/2.0/3.0;
-
 		pros::screen::erase();
-		pros::screen::print(pros::E_TEXT_SMALL, 0, "%02d %06d", (uint32_t)MC1.get_temperature(), MC1.get_voltage());
-		pros::screen::print(pros::E_TEXT_SMALL, 1, "%02d %06d", (uint32_t)MC2.get_temperature(), MC2.get_voltage());
-		pros::screen::print(pros::E_TEXT_SMALL, 2, "%02d %06d", (uint32_t)MC3.get_temperature(), MC3.get_voltage());
-		pros::screen::print(pros::E_TEXT_SMALL, 3, "%02d %06d", (uint32_t)MB1.get_temperature(), MB1.get_voltage());
-		pros::screen::print(pros::E_TEXT_SMALL, 4, "%02d %06d", (uint32_t)MB2.get_temperature(), MB2.get_voltage());
+		Drive::digital(0);
+		Drive::analog(false);
+
+		double ext = (Drive::MC1.get_position()+Drive::MC2.get_position())/2.0*0.25*8;
+		double ang = (Drive::MB1.get_position()+Drive::MB2.get_position())/2.0/3.0;
+
+		pros::screen::print(pros::E_TEXT_SMALL, 0, "%02d %06d", (uint32_t)Drive::MC1.get_temperature(), Drive::MC1.get_voltage());
+		pros::screen::print(pros::E_TEXT_SMALL, 1, "%02d %06d", (uint32_t)Drive::MC2.get_temperature(), Drive::MC2.get_voltage());
+		pros::screen::print(pros::E_TEXT_SMALL, 2, "%02d %06d", (uint32_t)Drive::MC3.get_temperature(), Drive::MC3.get_voltage());
+		pros::screen::print(pros::E_TEXT_SMALL, 3, "%02d %06d", (uint32_t)Drive::MB1.get_temperature(), Drive::MB1.get_voltage());
+		pros::screen::print(pros::E_TEXT_SMALL, 4, "%02d %06d", (uint32_t)Drive::MB2.get_temperature(), Drive::MB2.get_voltage());
 		pros::screen::print(pros::E_TEXT_SMALL, 5, "%05.2f", ext);
 		pros::screen::print(pros::E_TEXT_SMALL, 6, "%06.2f", ang);
 

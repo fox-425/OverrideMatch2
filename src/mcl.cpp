@@ -3,260 +3,393 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 
 namespace localization {
 
 namespace {
-constexpr double PI = 3.14159265358979323846;
-constexpr double TWO_PI = 2.0 * PI;
-constexpr double EPS = 1e-9;
+
+/*
+ * Keep a small likelihood for returns from game objects or a missed wall.
+ * Other sensors can still give useful evidence when one reading disagrees.
+ */
+constexpr double two_pi = 6.28318530717958647692;
+constexpr double parallel_tolerance = 1e-9;
+constexpr double outlier_likelihood = 0.05;
+constexpr double millimeters_per_inch = 25.4;
+constexpr std::int32_t no_distance_detection = 9999;
+
+/*
+ * The adaptive resampler compares recent sensor agreement with its slower
+ * average. The injected particles explore a small region around the
+ * last estimate as agreement drops.
+ */
+constexpr double fast_gain = 0.1;
+constexpr double slow_gain = 0.001;
+constexpr double resample_ratio = 0.9;
+constexpr double max_injection_fraction = 0.2;
+constexpr double injection_sd = 1.5;
+
+/*
+ * Sensor orientation is shared by the whole cloud. Prepare each usable
+ * measurement and its field-relative ray once per update.
+ */
+struct Observation {
+    double offset_x;
+    double offset_y;
+    double ray_x;
+    double ray_y;
+    double distance;
+};
+
+} // namespace
+
+/*
+ * PROS reports 9999 for an undetected target and INT32_MAX for a device
+ * error. Drop those values before applying the filter's range limit.
+ */
+RangeReadings RangeReadings::fromMillimeters(const std::array<std::int32_t, 4>& readings) {
+  RangeReadings ranges;
+  for (std::size_t i = 0; i < readings.size(); ++i) {
+    const std::int32_t reading = readings[i];
+    if (reading > 0 && reading != no_distance_detection
+        && reading != std::numeric_limits<std::int32_t>::max()) {
+      ranges.distance[i] = reading / millimeters_per_inch;
+    }
+  }
+  return ranges;
 }
 
-MCL::MCL(double field_width, double field_height,
-         const std::vector<Wall>& walls,
-         const std::array<RangeSensor, 4>& sensors,
-         const MCLConfig& config)
+MCL::MCL(
+    double field_width,
+    double field_height,
+    const std::vector<Wall>& walls,
+    const std::array<RangeSensor, 4>& sensors,
+    const MCLConfig& config
+)
     : width_(field_width), height_(field_height), walls_(walls),
       sensors_(sensors), cfg_(config) {
-    if (cfg_.particle_count < 20) cfg_.particle_count = 20;
-    particles_.resize(cfg_.particle_count);
+    if (!std::isfinite(width_) || width_ <= 0.0
+        || !std::isfinite(height_) || height_ <= 0.0
+        || !std::isfinite(cfg_.range_sigma) || cfg_.range_sigma <= 0.0
+        || !std::isfinite(cfg_.max_range) || cfg_.max_range <= 0.0
+        || !std::isfinite(cfg_.translation_noise) || cfg_.translation_noise < 0.0
+        || !std::isfinite(cfg_.min_effective_fraction)
+        || cfg_.min_effective_fraction < 0.0 || cfg_.min_effective_fraction > 1.0) {
+        throw std::invalid_argument("Invalid MCL field dimensions or configuration");
+    }
+
+    /*
+     * Allocate both buffers once. Each resample fills the spare buffer
+     * before swapping it with the current one.
+     */
+    const std::size_t count = std::max<std::size_t>(20, cfg_.particle_count);
+    particles_.resize(count);
+    next_.resize(count);
     resetUniform();
 }
 
-uint32_t MCL::randomUInt() {
-    // xorshift32: deterministic, lightweight, no heap allocation.
-    uint32_t x = rng_state_;
+/*
+ * The existing xorshift generator provides a repeatable uniform draw
+ * strictly between zero and one. Box-Muller turns two draws into a
+ * unit-standard-deviation Gaussian sample.
+ */
+double MCL::uniform01() {
+    std::uint32_t x = rng_state_;
     x ^= x << 13;
     x ^= x >> 17;
     x ^= x << 5;
     rng_state_ = x;
-    return x;
-}
-
-double MCL::uniform01() {
-    return (randomUInt() + 0.5) / 4294967296.0;
+    return (static_cast<double>(x) + 0.5) / 4294967296.0;
 }
 
 double MCL::gaussian() {
-    // Box-Muller transform.
-    const double u1 = std::max(uniform01(), 1e-12);
-    const double u2 = uniform01();
-    return std::sqrt(-2.0 * std::log(u1)) * std::cos(TWO_PI * u2);
+    const double radius = std::sqrt(-2.0 * std::log(uniform01()));
+    return radius * std::cos(two_pi * uniform01());
 }
 
-double MCL::wrapAngle(double a) {
-    while (a > PI) a -= TWO_PI;
-    while (a < -PI) a += TWO_PI;
-    return a;
+/*
+ * Limit candidate robot centers to the field and restart the sensor
+ * agreement averages whenever the cloud is initialized.
+ */
+void MCL::clampToField(Particle& particle) const {
+    particle.x = std::clamp(particle.x, 0.0, width_);
+    particle.y = std::clamp(particle.y, 0.0, height_);
 }
 
-bool MCL::insideField(double x, double y) const {
-    return x >= 0.0 && x <= width_ && y >= 0.0 && y <= height_;
-}
-
-void MCL::resetUniform() {
-    for (auto& p : particles_) {
-        p.pose.x = uniform01() * width_;
-        p.pose.y = uniform01() * height_;
-        p.pose.theta = (uniform01() * TWO_PI) - PI;
-        p.weight = 1.0 / particles_.size();
+void MCL::resetWeights(double theta) {
+    heading_ = theta;
+    fast_likelihood_ = 0.0;
+    slow_likelihood_ = 0.0;
+    const double uniform_weight = 1.0 / static_cast<double>(particles_.size());
+    for (Particle& particle : particles_) {
+        particle.weight = uniform_weight;
     }
+    estimate_ = weightedMean();
 }
 
-void MCL::resetGaussian(const Pose& mean, double pos_sd, double heading_sd) {
-    for (auto& p : particles_) {
-        p.pose.x = mean.x + gaussian() * pos_sd;
-        p.pose.y = mean.y + gaussian() * pos_sd;
-        p.pose.theta = wrapAngle(mean.theta + gaussian() * heading_sd);
-        p.weight = 1.0 / particles_.size();
-        if (!insideField(p.pose.x, p.pose.y)) {
-            p.pose.x = std::max(0.0, std::min(width_, p.pose.x));
-            p.pose.y = std::max(0.0, std::min(height_, p.pose.y));
-        }
-    }
-}
-
-void MCL::predict(double dx, double dy, double dtheta) {
-    for (auto& p : particles_) {
-        const double noisy_theta = dtheta + gaussian() * cfg_.rotation_noise;
-        const double mid = p.pose.theta + 0.5 * noisy_theta;
-        const double noisy_dx = dx + gaussian() * cfg_.translation_noise;
-        const double noisy_dy = dy + gaussian() * cfg_.translation_noise;
-
-        // Robot-relative +x right, +y forward; positive heading = left.
-        p.pose.x += noisy_dx * std::cos(mid) - noisy_dy * std::sin(mid);
-        p.pose.y += noisy_dx * std::sin(mid) + noisy_dy * std::cos(mid);
-        p.pose.theta = wrapAngle(p.pose.theta + noisy_theta);
-
-        // Preserve the previous normalized particle weights. The next sensor
-        // update will multiply these priors by the new range likelihood.
-    }
-}
-
-double MCL::raycast(double x, double y, double theta,
-                    const RangeSensor& sensor) const {
-    // Transform sensor origin and ray direction from robot to field.
-    const double c = std::cos(theta);
-    const double s = std::sin(theta);
-    const double sx = x + sensor.x * c - sensor.y * s;
-    const double sy = y + sensor.x * s + sensor.y * c;
-
-    // Sensor angle convention: 0 forward, +pi/2 left.
-    const double a = theta + sensor.angle;
-    const double dx = -std::sin(a);
-    const double dy =  std::cos(a);
-
-    double nearest = cfg_.max_range;
-
-    // Intersections with each supplied wall segment.
-    for (const Wall& w : walls_) {
-        const double vx = w.x2 - w.x1;
-        const double vy = w.y2 - w.y1;
-        const double denom = dx * vy - dy * vx;
-        if (std::fabs(denom) < EPS) continue;
-
-        const double qx = w.x1 - sx;
-        const double qy = w.y1 - sy;
-        const double t = (qx * vy - qy * vx) / denom;
-        const double u = (qx * dy - qy * dx) / denom;
-
-        if (t >= 0.0 && u >= 0.0 && u <= 1.0 && t < nearest)
-            nearest = t;
-    }
-    return nearest;
-}
-
-double MCL::particleLogLikelihood(const Particle& p,
-                                  const RangeReadings& readings) const {
-    if (!insideField(p.pose.x, p.pose.y)) return -1e6;
-
-    double log_likelihood = 0.0;
-    const double variance = cfg_.range_sigma * cfg_.range_sigma;
-    const double normalizer = -0.5 * std::log(TWO_PI * variance);
-
-    for (std::size_t i = 0; i < 4; ++i) {
-        const double measured = readings.distance[i];
-        if (!(measured > 0.0) || measured > cfg_.max_range) continue;
-
-        const double predicted = raycast(p.pose.x, p.pose.y,
-                                         p.pose.theta, sensors_[i]);
-        const double error = measured - predicted;
-        log_likelihood += normalizer - 0.5 * error * error / variance;
-    }
-    return log_likelihood;
-}
-
-void MCL::normalizeWeights() {
-    double max_log = -std::numeric_limits<double>::infinity();
-    std::vector<double> logs(particles_.size());
-
-    for (std::size_t i = 0; i < particles_.size(); ++i) {
-        logs[i] = std::log(std::max(particles_[i].weight, 1e-300))
-                + particleLogLikelihood(particles_[i], RangeReadings{});
-        // The actual measurement likelihood is assigned in update(); this
-        // branch is not used as a standalone measurement update.
-        if (logs[i] > max_log) max_log = logs[i];
-    }
-
-    double sum = 0.0;
-    for (std::size_t i = 0; i < particles_.size(); ++i) {
-        particles_[i].weight = std::exp(logs[i] - max_log);
-        sum += particles_[i].weight;
-    }
-    if (sum <= 0.0) {
-        const double w = 1.0 / particles_.size();
-        for (auto& p : particles_) p.weight = w;
+void MCL::resetUniform(double theta) {
+    if (!std::isfinite(theta)) {
         return;
     }
-    for (auto& p : particles_) p.weight /= sum;
+    for (Particle& particle : particles_) {
+        particle.x = uniform01() * width_;
+        particle.y = uniform01() * height_;
+    }
+    resetWeights(theta);
+}
+
+void MCL::resetGaussian(const Pose& mean, double position_sd) {
+    if (!std::isfinite(mean.x) || !std::isfinite(mean.y) || !std::isfinite(mean.theta)
+        || !std::isfinite(position_sd) || position_sd < 0.0) {
+        return;
+    }
+    for (Particle& particle : particles_) {
+        particle.x = mean.x + gaussian() * position_sd;
+        particle.y = mean.y + gaussian() * position_sd;
+        clampToField(particle);
+    }
+    resetWeights(mean.theta);
+}
+
+/*
+ * Apply field displacement as supplied by odometry. During movement, add
+ * independent X/Y noise to represent slip and tracking error. Heading
+ * follows the one rotation input for the entire particle set.
+ */
+void MCL::predictField(double dx, double dy, double theta) {
+    heading_ = theta;
+    const bool moving = dx != 0.0 || dy != 0.0;
+    for (Particle& particle : particles_) {
+        particle.x += dx;
+        particle.y += dy;
+        if (moving && cfg_.translation_noise > 0.0) {
+            particle.x += gaussian() * cfg_.translation_noise;
+            particle.y += gaussian() * cfg_.translation_noise;
+        }
+        clampToField(particle);
+    }
+}
+
+bool MCL::update(double dX, double dY, double theta, const RangeReadings& readings) {
+    if (!std::isfinite(dX) || !std::isfinite(dY) || !std::isfinite(theta)) {
+        return false;
+    }
+    predictField(dX, dY, theta);
+    update(readings);
+    return true;
+}
+
+/*
+ * Rotate the odometry's X/Y into the field map. The heading uses the same
+ * fixed offset and negates the clockwise IMU rotation.
+ */
+bool MCL::updateFromOdometry(
+    double odom_dx,
+    double odom_dy,
+    double clockwise_rotation,
+    double odometry_to_field,
+    const RangeReadings& readings
+) {
+  const double cosine = std::cos(odometry_to_field);
+  const double sine = std::sin(odometry_to_field);
+  const double dx = odom_dx * cosine - odom_dy * sine;
+  const double dy = odom_dx * sine + odom_dy * cosine;
+  return update(dx, dy, odometry_to_field - clockwise_rotation, readings);
+}
+
+void MCL::predict(double local_dx, double local_dy, double dtheta) {
+  const double theta = heading_ + dtheta;
+  const double midpoint = heading_ + 0.5 * dtheta;
+  const double cosine = std::cos(midpoint);
+  const double sine = std::sin(midpoint);
+  const double dx = local_dx * cosine - local_dy * sine;
+  const double dy = local_dx * sine + local_dy * cosine;
+  if (!std::isfinite(dx) || !std::isfinite(dy) || !std::isfinite(theta)) {
+    return;
+  }
+  predictField(dx, dy, theta);
+  estimate_ = weightedMean();
+}
+
+/*
+ * Solve the intersection with each wall using two parameters. The ray
+ * parameter is the distance along the unit beam and must be nonnegative.
+ * The segment parameter must be between zero and one. Use the nearest hit.
+ */
+double MCL::raycast(double x, double y, double ray_x, double ray_y) const {
+  double nearest = std::numeric_limits<double>::infinity();
+  for (const Wall& wall : walls_) {
+    const double wall_x = wall.x2 - wall.x1;
+    const double wall_y = wall.y2 - wall.y1;
+    const double determinant = ray_x * wall_y - ray_y * wall_x;
+    if (std::abs(determinant) < parallel_tolerance) {
+      continue;
+    }
+
+    const double offset_x = wall.x1 - x;
+    const double offset_y = wall.y1 - y;
+    const double distance = (offset_x * wall_y - offset_y * wall_x) / determinant;
+    const double fraction = (offset_x * ray_y - offset_y * ray_x) / determinant;
+    if (distance >= 0.0 && fraction >= 0.0 && fraction <= 1.0) {
+      nearest = std::min(nearest, distance);
+    }
+  }
+  return nearest;
 }
 
 void MCL::update(const RangeReadings& readings) {
-    std::vector<double> log_weights(particles_.size());
-    double max_log = -std::numeric_limits<double>::infinity();
+  const double cosine = std::cos(heading_);
+  const double sine = std::sin(heading_);
+  std::array<Observation, 4> observations{};
+  std::size_t observation_count = 0;
+  for (std::size_t i = 0; i < sensors_.size(); ++i) {
+      const double distance = readings.distance[i];
+      if (!std::isfinite(distance) || distance <= 0.0 || distance > cfg_.max_range) {
+          continue;
+      }
 
-    for (std::size_t i = 0; i < particles_.size(); ++i) {
-        log_weights[i] = std::log(std::max(particles_[i].weight, 1e-300))
-                       + particleLogLikelihood(particles_[i], readings);
-        if (log_weights[i] > max_log) max_log = log_weights[i];
+      /*
+        * Rotate the lens offset to field axes. A beam points along +Y
+        * at zero and toward -X as the heading turns counterclockwise.
+        */
+      const RangeSensor& sensor = sensors_[i];
+      const double angle = heading_ + sensor.angle;
+      observations[observation_count++] = {
+          sensor.x * cosine - sensor.y * sine,
+          sensor.x * sine + sensor.y * cosine,
+          -std::sin(angle),
+          std::cos(angle),
+          distance
+      };
+  }
+
+  if (observation_count == 0) {
+      estimate_ = weightedMean();
+      return;
+  }
+
+  /*
+    * Multiply each prior weight by the likelihood of the observed ranges.
+    * A Gaussian peak rewards agreement. The likelihood floor keeps an
+    * unexpected return from eliminating a good position entirely.
+    */
+  double total_weight = 0.0;
+  double total_likelihood = 0.0;
+  for (Particle& particle : particles_) {
+    double likelihood = 1.0;
+    for (std::size_t i = 0; i < observation_count; ++i) {
+      const Observation& observation = observations[i];
+      const double expected = raycast(
+        particle.x + observation.offset_x,
+        particle.y + observation.offset_y,
+        observation.ray_x,
+        observation.ray_y
+      );
+      const double error = (observation.distance - expected) / cfg_.range_sigma;
+      const double match = std::exp(-0.5 * error * error);
+      likelihood *= outlier_likelihood + (1.0 - outlier_likelihood) * match;
     }
+    particle.weight *= likelihood;
+    total_weight += particle.weight;
+    total_likelihood += likelihood;
+  }
+  for (Particle& particle : particles_) {
+      particle.weight /= total_weight;
+  }
+  estimate_ = weightedMean();
 
-    double sum = 0.0;
-    for (std::size_t i = 0; i < particles_.size(); ++i) {
-        particles_[i].weight = std::exp(log_weights[i] - max_log);
-        sum += particles_[i].weight;
-    }
-
-    if (sum <= 1e-300) {
-        const double w = 1.0 / particles_.size();
-        for (auto& p : particles_) p.weight = w;
-    } else {
-        for (auto& p : particles_) p.weight /= sum;
-    }
-
-    const double neff = effectiveSampleSize();
-    if (neff < cfg_.min_effective_fraction * particles_.size())
-        resample();
+  /*
+    * Track fast and slow sensor agreement on a per-sensor scale. Taking
+    * the root of the mean likelihood keeps the resampling signal comparable
+    * when the number of usable sensors changes. The particle weights still
+    * use the combined likelihood.
+    */
+  const double count = static_cast<double>(particles_.size());
+  const double mean_likelihood = std::pow(
+    total_likelihood / count,
+    1.0 / static_cast<double>(observation_count)
+  );
+  if (slow_likelihood_ == 0.0) {
+    fast_likelihood_ = mean_likelihood;
+    slow_likelihood_ = mean_likelihood;
+  }
+  fast_likelihood_ += fast_gain * (mean_likelihood - fast_likelihood_);
+  slow_likelihood_ += slow_gain * (mean_likelihood - slow_likelihood_);
+  const double ratio = fast_likelihood_ / slow_likelihood_;
+  if (effectiveSampleSize() < cfg_.min_effective_fraction * count || ratio < resample_ratio) {
+    resample(ratio);
+  }
 }
 
-void MCL::resample() {
-    std::vector<Particle> next;
-    next.resize(particles_.size());
+/*
+ * California High Robotics' 1516X adaptive resampling. Draw one random
+ * offset and walk the cumulative weights using evenly spaced sample points.
+ * Reserve up to 20 percent of the cloud for Gaussian samples near the
+ * current estimate when sensor agreement falls. Restore equal weights for
+ * all replacement particles.
+ * https://github.com/calhighrobotics/push_back_x/blob/f7efbe4f293f74d860a26e57efd8d1a8bd6dbaf3/src/localization/MCL.cpp#L212-L252
+ */
+void MCL::resample(double likelihood_ratio) {
+  const std::size_t count = particles_.size();
+  const double fraction = std::clamp(1.0 - likelihood_ratio, 0.0, max_injection_fraction);
+  const std::size_t inject = static_cast<std::size_t>(static_cast<double>(count) * fraction);
+  const std::size_t keep = count - inject;
+  const double weight = 1.0 / static_cast<double>(count);
+  const double step = 1.0 / static_cast<double>(keep);
+  const double start = uniform01() * step;
 
-    // Systematic resampling.
-    const double step = 1.0 / particles_.size();
-    double target = uniform01() * step;
-    double cumulative = particles_[0].weight;
-    std::size_t index = 0;
-
-    for (std::size_t i = 0; i < next.size(); ++i) {
-        const double u = target + i * step;
-        while (u > cumulative && index + 1 < particles_.size()) {
-            ++index;
-            cumulative += particles_[index].weight;
-        }
-        next[i] = particles_[index];
-        next[i].weight = step;
+  std::size_t source = 0;
+  double cumulative = particles_.front().weight;
+  for (std::size_t i = 0; i < keep; ++i) {
+    const double target = start + static_cast<double>(i) * step;
+    while (target >= cumulative && source + 1 < count) {
+      cumulative += particles_[++source].weight;
     }
-
-    // Random particle injection helps recover after kidnapping / bad lock.
-    const std::size_t inject = static_cast<std::size_t>(
-        cfg_.random_injection * next.size());
-    for (std::size_t i = 0; i < inject; ++i) {
-        const std::size_t j = static_cast<std::size_t>(uniform01() * next.size());
-        next[j].pose.x = uniform01() * width_;
-        next[j].pose.y = uniform01() * height_;
-        next[j].pose.theta = uniform01() * TWO_PI - PI;
-    }
-    particles_.swap(next);
+    next_[i] = {particles_[source].x, particles_[source].y, weight};
+  }
+  for (std::size_t i = keep; i < count; ++i) {
+    next_[i] = {
+      estimate_.x + gaussian() * injection_sd,
+      estimate_.y + gaussian() * injection_sd,
+      weight
+    };
+    clampToField(next_[i]);
+  }
+  particles_.swap(next_);
 }
 
+/*
+ * Average X/Y with normalized weights. The heading is copied from the
+ * continuous rotation state without angle arithmetic on the particles.
+ */
 Pose MCL::weightedMean() const {
-    Pose out{};
-    double sin_sum = 0.0;
-    double cos_sum = 0.0;
-    for (const auto& p : particles_) {
-        out.x += p.weight * p.pose.x;
-        out.y += p.weight * p.pose.y;
-        sin_sum += p.weight * std::sin(p.pose.theta);
-        cos_sum += p.weight * std::cos(p.pose.theta);
-    }
-    out.theta = std::atan2(sin_sum, cos_sum);
-    return out;
+  Pose pose{0.0, 0.0, heading_};
+  for (const Particle& particle : particles_) {
+    pose.x += particle.weight * particle.x;
+    pose.y += particle.weight * particle.y;
+  }
+  return pose;
 }
 
 Pose MCL::estimate() const {
-    return weightedMean();
+  return estimate_;
 }
 
+/*
+ * Equal weights give the full particle count. A lower result indicates
+ * that fewer particles hold most of the probability.
+ */
 double MCL::effectiveSampleSize() const {
-    double sum_sq = 0.0;
-    for (const auto& p : particles_) sum_sq += p.weight * p.weight;
-    return sum_sq > 0.0 ? 1.0 / sum_sq : 0.0;
+  double sum = 0.0;
+  for (const Particle& particle : particles_) {
+    sum += particle.weight * particle.weight;
+  }
+  return 1.0 / sum;
 }
 
 std::size_t MCL::particleCount() const {
-    return particles_.size();
+  return particles_.size();
 }
 
 } // namespace localization
