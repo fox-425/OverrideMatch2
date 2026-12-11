@@ -87,21 +87,21 @@ namespace Config {
   // ==========================================
 
   // Translation PID
-  #define MOVE_KP 0.85
+  #define MOVE_KP 12.5
   #define MOVE_KI 0.0
-  #define MOVE_KD 3.0
+  #define MOVE_KD 25.0
 
   // Heading PID
-  #define TURN_KP 1.5
+  #define TURN_KP 2.25
   #define TURN_KI 0.0
-  #define TURN_KD 5.0
+  #define TURN_KD 7.0
 
   // ==========================================
   // MOVEMENT SETTINGS
   // ==========================================
 
-  #define MOVE_TOLERANCE 0.75
-  #define TURN_TOLERANCE 1.5
+  #define MOVE_TOLERANCE 0.5
+  #define TURN_TOLERANCE 1.0
 
   #define MOVE_MIN_OUTPUT 0
   #define MOVE_MAX_OUTPUT 127

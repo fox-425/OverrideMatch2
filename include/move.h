@@ -1,15 +1,8 @@
 #pragma once
 
-#include "main.h"
-
 #include <cstdint>
-#include <functional>
-/*
-namespace Move {
-  // Read one coherent pose in field inches and continuous CCW radians.
-  // Return false until tracking is ready or when a sample is unavailable.
-  using PoseReader = std::function<bool(localization::Pose&)>;
 
+namespace Move {
   struct Options {
     std::uint32_t timeout_ms = 2500;
     float max_power = 127.0f;
@@ -22,30 +15,14 @@ namespace Move {
     invalid_target
   };
 
+  // Position is in field inches; heading is unwrapped degrees clockwise from +Y.
+  double getX();
+  double getY();
+  double getRotation();
+
   // These calls block and own the drivetrain for the duration of the move.
-  // Move to a field point while holding the starting heading.
-  Result moveToPoint(
-    double x,
-    double y,
-    const PoseReader& read_pose,
-    const Options& options = {}
-  );
-
-  // Move to a field point while turning toward the given CCW heading.
-  Result moveToPose(
-    double x,
-    double y,
-    double theta,
-    const PoseReader& read_pose,
-    const Options& options = {}
-  );
-
-  // Turn in place to the nearest equivalent of the CCW heading in radians.
-  Result turnToHeading(
-    double theta,
-    const PoseReader& read_pose,
-    const Options& options = {}
-  );
-  
+  Result moveToPoint(double x, double y, const Options& options = {});
+  // Both theta arguments are degrees: 0 is +Y, increasing clockwise.
+  Result moveToPose(double x, double y, double theta, const Options& options = {});
+  Result turnToHeading(double theta, const Options& options = {});
 }
-*/

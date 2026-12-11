@@ -5,11 +5,11 @@
 
 namespace Odom {
   // constants
-  inline constexpr double offset1 = 0.0;
-  inline constexpr double offset2 = 0.0;
+  inline double offset1 = -2.8817;
+  inline double offset2 = 2.8387;
   inline constexpr double sign1 = -45;
   inline constexpr double sign2 = 45;
-  inline constexpr double odomDia = 2.75;
+  inline constexpr double odomDia = 2.00;
 
   // previous values
   inline int32_t pCDeg1 = 0.0;

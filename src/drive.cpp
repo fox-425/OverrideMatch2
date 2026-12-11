@@ -31,7 +31,6 @@ namespace Drive {
   }
 
   void mv(float mv1, float mv2, float mv3, float mv4) {
-		pros::screen::print(pros::E_TEXT_SMALL, 7, "%07d %07d %07d %07d", (uint32_t)mv1, (uint32_t)mv2, (uint32_t)mv3, (uint32_t)mv4);
     M1.move_voltage(mv1);
     M2.move_voltage(mv2);
     M3.move_voltage(mv3);
@@ -55,8 +54,7 @@ namespace Drive {
       if (tarAngle != bar.target) {bar.firstPass = true;}
       bar.setTarget(tarAngle);
       double bMv = bar.update(pros::millis(), angle).out;
-		  pros::screen::print(pros::E_TEXT_SMALL, 8, "%05.2f %09.2f %05.2f", tarAngle, bMv, angle);
-      double kG = 1250;
+      double kG = 1500;
       double gV = kG * std::sin(angle/3 * M_PI / 180.0);
       bMv -= gV;
 
@@ -70,35 +68,41 @@ namespace Drive {
   void mvBar(double mv) {MB1.move_voltage(mv);MB2.move_voltage(mv);}
 
   void initCas() {
-    PID cas(0, 2400, 0, 2400, false);
+    PID cas(0, 2400, 100, 000, false);
     cas.setIntegral(0, 1500);
+    cas.setExit(1200, 0.25, 0, 100, 0);
     while (true) {
       if (lastCon) {
+        if (casT > 0) {casT -= 10;pros::delay(10);continue;}
+        casT = 0;
         if (tarEx != cas.target) {
           cas.firstPass = true;
           cas.firstTime = true;
           cas.target = tarEx;
+          cas.atTarget = false;
+        }
+        if (cas.atTarget) {
+          casMV = 0;
+          pros::delay(10);
+          continue;
         }
         casMV = cas.update(pros::millis(), getCas()).out;
-		    pros::screen::print(pros::E_TEXT_SMALL, 9, "%09.2f", casMV);
       } else {
         if (casMV > 1e-6) {
           MC1.set_current_limit(2500);
           MC2.set_current_limit(2500);
-          MC3.set_current_limit(2500);
-        } else if (casMV < -1e-6){
+        } else if (casMV < -1e-6) {
           MC1.set_current_limit(1500);
           MC2.set_current_limit(1500);
-          MC3.set_current_limit(1500);
         } else {
-          MC1.brake();
-          MC2.brake();
-          MC3.brake();
+          MC1.set_current_limit(2500);
+          MC2.set_current_limit(2500);
         }
       }
       MC1.move_voltage(casMV);
       MC2.move_voltage(casMV);
-      MC3.move_voltage(casMV);
+      if (casMV > 1e-6) {MC3.move_voltage(casMV);}
+      lastEx = getCas();
       pros::delay(10);
     }
   }
@@ -106,7 +110,7 @@ namespace Drive {
   double getCas() {return (Drive::MC1.get_position()+Drive::MC2.get_position())/2.0*0.25*8;}
   void setCas(double ext) {
     lastCon = true;
-    tarEx = ext;
+    tarEx = ext + lastEx;
   }
   void mvCas(double mv) {casMV = mv;}
 
@@ -131,53 +135,96 @@ namespace Drive {
     float maxVal = std::max(vget_lane_f32(max_pairs, 0), vget_lane_f32(max_pairs, 1));
     if (maxVal > 127.0) {mvs = vmulq_n_f32(mvs, 127.0 / maxVal);}
     mvs = vmulq_n_f32(mvs, 12000.0 / 127.0);
+    std::array<double, 4> mvs2 = {vgetq_lane_f32(mvs, 0), vgetq_lane_f32(mvs, 1), vgetq_lane_f32(mvs, 2), vgetq_lane_f32(mvs, 3)};
+    std::array<double, 4> diffs = {
+      mvs2[0]-prevMVs[0],
+      mvs2[1]-prevMVs[1],
+      mvs2[2]-prevMVs[2],
+      mvs2[3]-prevMVs[3]};
 
+    constexpr double max_accel_step = 500.0;
 
-    mv(vgetq_lane_f32(mvs, 0), vgetq_lane_f32(mvs, 1), vgetq_lane_f32(mvs, 2), vgetq_lane_f32(mvs, 3));
+    for (std::size_t i = 0; i < mvs2.size(); i++) {
+      const double previous = prevMVs[i];
+      const double target = mvs2[i];
+
+      const bool reversing = (previous < 0.0 && target > 0.0) || (previous > 0.0 && target < 0.0);
+
+      if (reversing) {mvs2[i] = 0.0;
+      } else if (std::abs(target) > std::abs(previous)) {
+        const double increase = std::abs(target) - std::abs(previous);
+        mvs2[i] = previous + std::copysign(std::min(increase, max_accel_step), target);
+      }
+    }
+
+    mv(mvs2[0], mvs2[1], mvs2[2], mvs2[3]);
+    prevMVs = mvs2;
   }
 
   uint8_t digital(uint8_t prev) {
     bool R1 = primary.get_digital(pros::E_CONTROLLER_DIGITAL_R1);
 		bool R2 = primary.get_digital(pros::E_CONTROLLER_DIGITAL_R2);
 		bool L1 = primary.get_digital(pros::E_CONTROLLER_DIGITAL_L1);
+		bool L2 = primary.get_digital(pros::E_CONTROLLER_DIGITAL_L2);
 		bool B2 = primary.get_digital(pros::E_CONTROLLER_DIGITAL_RIGHT);
 		bool Y = primary.get_digital(pros::E_CONTROLLER_DIGITAL_Y);
     bool pY = prev & 0b00000001;
+
+    double ang = -395;
+    if (L2) {
+      ang = -90;
+    }
 
 		if (R1 && !R2) {
 			lastCon = false;
       mvCas(12000);
 		} else if (R2 && !R1) {
 			lastCon = false;
-      mvCas(-12000);
+      mvCas(-6000);
 		} else if (L1) {
 			lastCon = false;
 			MC3.set_current_limit(2500);
 			MC3.move_voltage(-12000);
 		} else {
 			mvCas(0);
+      MC3.move_voltage(0);
 		}
 
     if (Y && !pY) {
       if (clawB) {
-        claw.set_value(true);
-        // clawT = 0;
-        setCas(0);
-        setBar(395);
+        if (state == 2) {
+          setCas(4);
+          state = 3;
+          claw.set_value(true);
+          // clawT = 0;
+          clawB = !clawB;
+        } else {
+          setCas(-1.5);
+          state = 0;
+          claw.set_value(true);
+          // clawT = 0;
+          setBar(410);
+        }
       } else {
+        if (L2) {state = 2;}
+        else {state = 1;}
         claw.set_value(false);
         clawT = 250;
         setCas(2);
-        setBar(-410);
+        setBar(ang);
       }
       clawB = !clawB;
     }
 
-    if (B2 && (D3.get_distance() < 20)) {
+    if (B2 && (D3.get_distance() < 30)) {
+      if (L2) {state = 2;}
+      else {state = 1;}
       claw.set_value(false);
       clawT = 250;
+      casT = 250;
       setCas(2);
-      setBar(-410);
+      setBar(ang);
+      clawB = !clawB;
     }
 
     prev = Y ? 0b00000001 : 0;

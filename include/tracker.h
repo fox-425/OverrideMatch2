@@ -18,4 +18,11 @@ namespace Tracker {
   void initialize();
 
   void setPos(double x, double y, double rot);
+
+  void distReset(
+    bool useD1,
+    bool useD2,
+    bool useD3,
+    bool useD4
+  );
 }

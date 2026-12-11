@@ -21,11 +21,17 @@ namespace Drive {
   inline double tarAngle = -420;
   inline bool clawB = false;
   inline uint32_t clawT = 0;
+  inline int state = 0;
 
   // cas values
   inline bool lastCon = false;
+  inline double lastEx = 0;
   inline double casMV = 0;
   inline double tarEx = 0;
+  inline uint32_t casT = 0;
+
+  // control values
+  inline std::array<double, 4> prevMVs = {0,0,0,0};
 
   void brake();
   void brake(pros::motor_brake_mode_e_t mode);
