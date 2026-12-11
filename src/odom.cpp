@@ -1,5 +1,9 @@
 #include "odom.h"
 
+extern pros::Rotation R1;
+extern pros::Rotation R2;
+extern pros::Imu imu;
+
 namespace Odom {
   static double degToIn(double d_deg) {
     constexpr double mult = odomCirc / 360.0;
@@ -9,8 +13,8 @@ namespace Odom {
 
   void update() {
     double rads = getRad();
-    double cDeg1 = rot1.get_position();
-    double cDeg2 = rot2.get_position();
+    double cDeg1 = R1.get_position();
+    double cDeg2 = R2.get_position();
     double dDist1 = degToIn((double)(cDeg1 - pCDeg1) / 100.0);
     double dDist2 = degToIn((double)(cDeg2 - pCDeg2) / 100.0);
     dPose(2) = rads - pRads;
@@ -51,5 +55,13 @@ namespace Odom {
     pCDeg1 = cDeg1;
     pCDeg2 = cDeg2;
     pRads = rads;
+  }
+
+  void resetPos() {
+    R1.reset_position();
+    R2.reset_position();
+    pCDeg1 = 0;
+    pCDeg2 = 0;
+    dPose << 0, 0, 0;
   }
 }

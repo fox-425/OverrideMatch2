@@ -3,18 +3,11 @@
 #include "odom.h"
 #include "pid.h"
 
-/*
 #include "config.h"
 
-#include <algorithm>
-#include <array>
-#include <cmath>
-#include <limits>
 #include <optional>
-*/
-
+/*
 namespace Move {
-  /*
   // HoloLib movement design reference. This draft uses the project's PID,
   // drive mixer, and localization pose convention.
   // https://github.com/calhighrobotics/HoloLib/blob/ec59af61f62c9bbfc7e0c0f5f26edd171b88a885/src/motions/move_to_pose.cpp
@@ -173,6 +166,6 @@ namespace Move {
   Result turnToHeading(double theta, const PoseReader& read_pose, const Options& options) {
     return runMotion(Motion::turn, {0.0, 0.0, theta}, read_pose, options);
   }
-  */
 
 }
+*/

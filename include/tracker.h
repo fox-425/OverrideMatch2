@@ -11,9 +11,9 @@ namespace Tracker {
   inline constexpr double qrot = 0.01;
   inline constexpr double imuNoise = 0.01;
 
-  inline double x;
-  inline double y;
-  inline double rot;
+  inline double x = 0;
+  inline double y = 0;
+  inline double rot = 0;
 
   void initialize();
 

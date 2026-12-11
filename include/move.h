@@ -2,15 +2,10 @@
 
 #include "main.h"
 
-/*
-#include "mcl.hpp"
-
 #include <cstdint>
 #include <functional>
-*/
-
+/*
 namespace Move {
-  /*
   // Read one coherent pose in field inches and continuous CCW radians.
   // Return false until tracking is ready or when a sample is unavailable.
   using PoseReader = std::function<bool(localization::Pose&)>;
@@ -51,6 +46,6 @@ namespace Move {
     const PoseReader& read_pose,
     const Options& options = {}
   );
-  */
   
 }
+*/

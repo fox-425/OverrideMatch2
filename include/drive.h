@@ -14,13 +14,18 @@ namespace Drive {
   inline pros::Motor MC3(-7);
   inline pros::Motor MB1(-1);
   inline pros::Motor MB2(11);
-  inline pros::Rotation R1(19);
-  inline pros::Rotation R2(9);
   inline pros::adi::DigitalOut claw('A');
-  extern pros::Imu imu;
+  // extern pros::Imu imu;
 
-  // values
-  inline double tarAngle = 0;
+  // bar values
+  inline double tarAngle = -420;
+  inline bool clawB = false;
+  inline uint32_t clawT = 0;
+
+  // cas values
+  inline bool lastCon = false;
+  inline double casMV = 0;
+  inline double tarEx = 0;
 
   void brake();
   void brake(pros::motor_brake_mode_e_t mode);
@@ -34,6 +39,11 @@ namespace Drive {
   void setBar(double angle);
   void mvBar(double mv);
 
+  void initCas();
+  double getCas();
+  void setCas(double ext);
+  void mvCas(double mv);
+
   void analog(bool fieldCentric = true);
-  void digital(uint8_t prev);
+  uint8_t digital(uint8_t prev);
 }

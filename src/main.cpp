@@ -1,6 +1,14 @@
 #include "main.h"
 #include "drive.h"
+#include "tracker.h"
 
+pros::Rotation R1(19);
+pros::Rotation R2(9);
+pros::Imu imu(2);
+pros::Distance D1(3);
+pros::Distance D2(4);
+pros::Distance D3(5);
+pros::Distance D4(12);
 
 /**
  * Runs initialization code. This occurs as soon as the program is started.
@@ -20,12 +28,21 @@ void initialize() {
 	Drive::MC1.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
 	Drive::MC2.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
 	Drive::MC3.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
-	Drive::MB1.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
-	Drive::MB2.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
+	Drive::MB1.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
+	Drive::MB2.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
 	Drive::MB1.brake();
 	Drive::MB2.brake();
 
+	R1.reset_position();
+	R2.reset_position();
+	imu.reset(false);
+	while (imu.is_calibrating()) {pros::delay(10);}
+
 	pros::Task driveTask(Drive::initBar);
+	pros::Task casdeTask(Drive::initCas);
+	pros::Task trackTask(Tracker::initialize);
+
+	Tracker::setPos(0, 0, 0);
 }
 
 /**
@@ -73,12 +90,14 @@ void autonomous() {}
  * task, not resume it from where it left off.
  */
 void opcontrol() {
+	uint8_t prev = 0;
+	Drive::claw.set_value(false);
 	while(true) {
 		pros::screen::erase();
-		Drive::digital(0);
+		prev = Drive::digital(prev);
 		Drive::analog(false);
 
-		double ext = (Drive::MC1.get_position()+Drive::MC2.get_position())/2.0*0.25*8;
+		double ext = Drive::getCas();
 		double ang = (Drive::MB1.get_position()+Drive::MB2.get_position())/2.0/3.0;
 
 		pros::screen::print(pros::E_TEXT_SMALL, 0, "%02d %06d", (uint32_t)Drive::MC1.get_temperature(), Drive::MC1.get_voltage());
@@ -86,8 +105,8 @@ void opcontrol() {
 		pros::screen::print(pros::E_TEXT_SMALL, 2, "%02d %06d", (uint32_t)Drive::MC3.get_temperature(), Drive::MC3.get_voltage());
 		pros::screen::print(pros::E_TEXT_SMALL, 3, "%02d %06d", (uint32_t)Drive::MB1.get_temperature(), Drive::MB1.get_voltage());
 		pros::screen::print(pros::E_TEXT_SMALL, 4, "%02d %06d", (uint32_t)Drive::MB2.get_temperature(), Drive::MB2.get_voltage());
-		pros::screen::print(pros::E_TEXT_SMALL, 5, "%05.2f", ext);
-		pros::screen::print(pros::E_TEXT_SMALL, 6, "%06.2f", ang);
+		pros::screen::print(pros::E_TEXT_SMALL, 5, "%05.2f %05.2f %05.2f", Tracker::x, Tracker::y, imu.get_heading());
+		pros::screen::print(pros::E_TEXT_SMALL, 6, "%05.2f", D3.get_distance());
 
 		pros::delay(10);
 	}

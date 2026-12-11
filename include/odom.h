@@ -4,10 +4,6 @@
 #include "config.h"
 
 namespace Odom {
-  extern pros::Rotation rot1;
-  extern pros::Rotation rot2;
-  extern pros::Imu imu;
-  
   // constants
   inline constexpr double offset1 = 0.0;
   inline constexpr double offset2 = 0.0;
@@ -27,4 +23,6 @@ namespace Odom {
   inline Eigen::Vector2d dPos2(0,0);
 
   void update();
+
+  void resetPos();
 }
