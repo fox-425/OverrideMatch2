@@ -168,7 +168,9 @@ namespace Drive {
 		bool L2 = primary.get_digital(pros::E_CONTROLLER_DIGITAL_L2);
 		bool B2 = primary.get_digital(pros::E_CONTROLLER_DIGITAL_RIGHT);
 		bool Y = primary.get_digital(pros::E_CONTROLLER_DIGITAL_Y);
+		bool A = primary.get_digital(pros::E_CONTROLLER_DIGITAL_A);
     bool pY = prev & 0b00000001;
+		bool pA = prev & ob00000010;
 
     double ang = -395;
     if (L2) {
@@ -228,6 +230,7 @@ namespace Drive {
     }
 
     prev = Y ? 0b00000001 : 0;
+		prev |= A ? 0b00000010 : 0;
     return prev;
   }
 }
