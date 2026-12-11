@@ -57,14 +57,79 @@ namespace Auton {
     Drive::setBar(415);
     Drive::setCas(-2);
     
-    // move to next pin
+    // turn around goal to next pin
     Drive::mv(12000, -7200, 7200, -2400);
     // pros::delay(2000);
     while (180-imu.get_heading() > 5) {
       pros::delay(10);
     }
+    /*
+    // move to next pin
+    Drive::moveToPose(23.5, -38.5, 180, {5000, 96});
 
+    // get pin
+    if (D3.get_distance() < 127) {
+      Drive::mv(-1500,-1500,-1500,-1500);
+      while (D3.get_distance() > 30) {
+        pros::delay(10);
+      }
+    } else {
+      Drive::moveToPose(x,y,180,{5000,96});
+    }
+    Drive::claw.set_value(false);
+    Drive::setBar(-405);
+    Drive::casT = 250;
+    Drive::setCas(4);
 
+    // move back to goal
+    Drive::moveToPose(23.5, -41, 180, {5000, 96});
+
+    // score
+    Drive::mv(3000,3000,3000,3000);
+    // pros::delay(3000);
+    pros::delay(150);
+    Drive::claw.set_value(true);
+    pros::delay(250);
+    Drive::setBar(415);
+    Drive::setCas(-4);
+
+    // turn around goal to next pin
+    Drive::mv(12000, -7200, 7200, -2400);
+    // pros::delay(2000);
+    while (270-imu.get_heading() > 5) {
+      pros::delay(10);
+    }
+    
+    // move to next pin
+    Drive::moveToPose(38, -52, 270, {5000, 96});
+
+    // get pin
+    if (D3.get_distance() < 127) {
+      Drive::mv(-1500,-1500,-1500,-1500);
+      while (D3.get_distance() > 30) {
+        pros::delay(10);
+      }
+    } else {
+      Drive::moveToPose(x,y,270,{5000,96});
+    }
+    Drive::claw.set_value(false);
+    Drive::setBar(-405);
+    Drive::casT = 250;
+    Drive::setCas(7);
+
+    // move back to goal
+    Drive::moveToPose(32, -52, 180, {5000, 96});
+
+    // score
+    Drive::mv(3000,3000,3000,3000);
+    // pros::delay(3000);
+    pros::delay(150);
+    Drive::claw.set_value(true);
+    pros::delay(250);
+    Drive::setBar(415);
+    Drive::setCas(-7);
+
+    */
     Drive::mv(0,0,0,0);
 
     // Move 12 inches forward (+Y), keeping the starting heading.
