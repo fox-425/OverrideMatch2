@@ -2,6 +2,7 @@
 #include "odom.h"
 #include "pid.h"
 
+extern pros::Optical color;
 extern pros::Distance D3;
 
 namespace Drive {
@@ -37,6 +38,29 @@ namespace Drive {
     M4.move_voltage(mv4);
   }
 
+  uint8_t getColor() {
+    pros::c::optical_rgb_s_t rgb = color.get_rgb();
+    double sum = rgb.red + rgb.green + rgb.blue;
+    double r = rgb.red / sum;
+    double g = rgb.green / sum;
+    double b = rgb.blue / sum;
+    if (b > 0.4) {
+      // blue
+      return COLOR_B;
+    } else if (r > 0.4) {
+      if (g > 0.3) {
+        // yellow
+        return COLOR_Y;
+      } else {
+        // red
+        return COLOR_R;
+      }
+    } else {
+      // none
+      return COLOR_N;
+    }
+  }
+
   void initBar() {
     MB1.set_encoder_units(pros::E_MOTOR_ENCODER_DEGREES);
     MB2.set_encoder_units(pros::E_MOTOR_ENCODER_DEGREES);
@@ -49,6 +73,8 @@ namespace Drive {
     while (true) {
       if (clawT > 0) {clawT -= 10;pros::delay(10);continue;}
       clawT = 0;
+      if (bar.target == -90) {bar.kp = 150;}
+      else {bar.kp = 35;}
 
       double angle = getBar();
       if (tarAngle != bar.target) {bar.firstPass = true;}
@@ -81,7 +107,7 @@ namespace Drive {
           cas.target = tarEx;
           cas.atTarget = false;
         }
-        if (cas.atTarget) {
+        if (cas.atTarget && !hold) {
           casMV = 0;
           pros::delay(10);
           continue;
@@ -168,22 +194,22 @@ namespace Drive {
 		bool L2 = primary.get_digital(pros::E_CONTROLLER_DIGITAL_L2);
 		bool B2 = primary.get_digital(pros::E_CONTROLLER_DIGITAL_RIGHT);
 		bool Y = primary.get_digital(pros::E_CONTROLLER_DIGITAL_Y);
-		bool A = primary.get_digital(pros::E_CONTROLLER_DIGITAL_A);
     bool pY = prev & 0b00000001;
-		bool pA = prev & ob00000010;
+		bool pB2 = prev & 0b00000010;
+		bool pL1 = prev & 0b00000100;
 
     double ang = -395;
-    if (L2) {
-      ang = -90;
-    }
+    //-395
+    //-90
+    //410
 
 		if (R1 && !R2) {
 			lastCon = false;
       mvCas(12000);
 		} else if (R2 && !R1) {
 			lastCon = false;
-      mvCas(-6000);
-		} else if (L1) {
+      mvCas(-8000);
+		} else if (L2) {
 			lastCon = false;
 			MC3.set_current_limit(2500);
 			MC3.move_voltage(-12000);
@@ -192,45 +218,51 @@ namespace Drive {
       MC3.move_voltage(0);
 		}
 
+    // clawB false -> scoring pos
+    // clawB true -> intake pos
     if (Y && !pY) {
       if (clawB) {
-        if (state == 2) {
-          setCas(4);
-          state = 3;
-          claw.set_value(true);
-          // clawT = 0;
-          clawB = !clawB;
-        } else {
-          setCas(-1.5);
-          state = 0;
-          claw.set_value(true);
-          // clawT = 0;
-          setBar(410);
-        }
-      } else {
-        if (L2) {state = 2;}
-        else {state = 1;}
-        claw.set_value(false);
+        claw.set_value(false); // open
+        clawV = false;
         clawT = 250;
+        casT = 250;
         setCas(2);
-        setBar(ang);
+        setBar(-410);
+      } else {
+        claw.set_value(true); // close
+        clawV = true;
+        clawT = 250;
+        casT = 250;
+        setBar(410);
       }
       clawB = !clawB;
     }
 
-    if (B2 && (D3.get_distance() < 30)) {
-      if (L2) {state = 2;}
-      else {state = 1;}
-      claw.set_value(false);
-      clawT = 250;
-      casT = 250;
-      setCas(2);
-      setBar(ang);
-      clawB = !clawB;
+    if (L1 && !pL1 && !clawB) {
+      if (state == 0) {
+        setBar(-90);
+        state = 1;
+      } else {
+        setBar(-410);
+        state = 0;
+      }
+    }
+
+    if (B2 && !pB2) {
+      if (clawB) {
+        claw.set_value(!clawV); // toggle
+        clawV = !clawV;
+      } else {
+        claw.set_value(!clawV); // open
+        clawV = !clawV;
+        casT = 250;
+        setCas(3);
+      }
     }
 
     prev = Y ? 0b00000001 : 0;
-		prev |= A ? 0b00000010 : 0;
+		prev |= B2 ? 0b00000010 : 0;
+    prev |= L1 ? 0b00000100 : 0;
     return prev;
   }
 }

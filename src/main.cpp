@@ -34,9 +34,9 @@ void initialize() {
 	Drive::MC1.tare_position();
 	Drive::MC2.tare_position();
 	Drive::MC3.tare_position();
-	Drive::MC1.set_brake_mode(pros::E_MOTOR_BRAKE_BRAKE);
-	Drive::MC2.set_brake_mode(pros::E_MOTOR_BRAKE_BRAKE);
-	Drive::MC3.set_brake_mode(pros::E_MOTOR_BRAKE_BRAKE);
+	Drive::MC1.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
+	Drive::MC2.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
+	Drive::MC3.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
 	Drive::MB1.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
 	Drive::MB2.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
 	Drive::MB1.brake();
