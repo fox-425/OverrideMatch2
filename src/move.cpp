@@ -1,7 +1,7 @@
 #include "move.h"
 
 #include "config.h"
-#include "drive.h"
+#include "motion/drive.h"
 #include "odom.h"
 #include "pid.h"
 #include "tracker.h"
@@ -11,6 +11,8 @@
 #include <cmath>
 #include <limits>
 #include <optional>
+
+extern Drive chassis;
 
 namespace Move {
   namespace {
@@ -29,7 +31,7 @@ namespace Move {
   };
 
   struct BrakeOnExit {
-    ~BrakeOnExit() { Drive::brake(); }
+    ~BrakeOnExit() { chassis.brake(); }
   };
 
   Pose currentPose() {
@@ -70,9 +72,8 @@ namespace Move {
       }
     }
 
-    const double millivolts_per_power =
-      static_cast<double>(Config::DRIVE_MAX_VOLTAGE) / MOVE_MAX_OUTPUT;
-    Drive::mv(
+    const double millivolts_per_power = static_cast<double>(Config::DRIVE_MAX_VOLTAGE) / MOVE_MAX_OUTPUT;
+    chassis.mv(
       static_cast<float>(wheels[0] * millivolts_per_power),
       static_cast<float>(wheels[1] * millivolts_per_power),
       static_cast<float>(wheels[2] * millivolts_per_power),

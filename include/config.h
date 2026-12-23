@@ -115,4 +115,28 @@ namespace Config {
   // ==========================================
 
   #define FIELD_SIZE 140.41
+
+  // ports
+  /*
+  pros::Motor M1(-18);
+  pros::Motor M2(8);
+  pros::Motor M3(10);
+  pros::Motor M4(-20);
+  pros::Motor MC1(-16);
+  pros::Motor MC2(6);
+  pros::Motor MC3(-7);
+  pros::Motor MB1(-1);
+  pros::Motor MB2(11);
+  */
+  #define portM1 -18
+  #define portM2 8
+  #define portM3 10
+  #define portM4 -20
+  #define portMC1 -16
+  #define portMC2  6
+  #define portMC3 -7
+  #define portMB1 -1
+  #define portMB2 11
+  #define portOPT 21
+  #define portDC 17
 }

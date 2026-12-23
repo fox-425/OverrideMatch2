@@ -1,5 +1,5 @@
 #include "main.h"
-#include "drive.h"
+#include "motion/control.h"
 #include "tracker.h"
 #include "auton.h"
 
@@ -14,7 +14,17 @@ pros::Distance D1(3);
 pros::Distance D2(4);
 pros::Distance D3(5);
 pros::Distance D4(12);
-pros::Optical color(21);
+Dist DC(21);
+
+Cascade cas(DC, 2400, 100, 0);
+Bar bar(35, 0, 50);
+Piston claw('A');
+Color color;
+Drive chassis(cas, bar, claw, color);
+Control control(chassis);
+
+void initBar() {chassis.bar.init();}
+void initCas() {chassis.cas.init();}
 
 /**
  * Runs initialization code. This occurs as soon as the program is started.
@@ -23,33 +33,15 @@ pros::Optical color(21);
  * to keep execution time for this mode under a few seconds.
  */
 void initialize() {
-	Drive::MC1.set_gearing(pros::E_MOTOR_GEAR_BLUE);
-	Drive::MC2.set_gearing(pros::E_MOTOR_GEAR_BLUE);
-	Drive::MC3.set_gearing(pros::E_MOTOR_GEAR_BLUE);
-	Drive::MC1.set_encoder_units(pros::E_MOTOR_ENCODER_ROTATIONS);
-	Drive::MC2.set_encoder_units(pros::E_MOTOR_ENCODER_ROTATIONS);
-	Drive::MC3.set_encoder_units(pros::E_MOTOR_ENCODER_ROTATIONS);
-	Drive::MB1.set_encoder_units(pros::E_MOTOR_ENCODER_DEGREES);
-	Drive::MB2.set_encoder_units(pros::E_MOTOR_ENCODER_DEGREES);
-	Drive::MC1.tare_position();
-	Drive::MC2.tare_position();
-	Drive::MC3.tare_position();
-	Drive::MC1.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
-	Drive::MC2.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
-	Drive::MC3.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
-	Drive::MB1.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
-	Drive::MB2.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
-	Drive::MB1.brake();
-	Drive::MB2.brake();
-	color.set_led_pwm(100);
+	color.opt.set_led_pwm(100);
 
 	R1.reset_position();
 	R2.reset_position();
 	imu.reset(false);
 	while (imu.is_calibrating()) {pros::delay(10);}
 
-	pros::Task driveTask(Drive::initBar);
-	pros::Task casdeTask(Drive::initCas);
+	pros::Task driveTask(initBar);
+	pros::Task casdeTask(initCas);
 	pros::Task trackTask(Tracker::initialize);
 	pros::Task displTask(Display::initscreen);
 
@@ -96,6 +88,8 @@ void competition_initialize() {}
  */
 void autonomous() {
 	Auton::sec15L();
+	// Auton::sec15R();
+	// Auton::test();
 }
 
 /**
@@ -151,10 +145,12 @@ void opcontrol() {
 	// Tracker::setPos(initial_x, initial_y, initial_rot);
 
 	uint8_t prev = 0;
-	Drive::claw.set_value(false);
+	chassis.claw.setVal(false);
+	chassis.bar.setTarA(chassis.bar.A_LOW);
+	chassis.cas.timeOut = 0;
 	while(true) {
-		prev = Drive::digital(prev);
-		Drive::analog(false);
+		prev = control.digital(prev);
+		control.analog(false);
 		pros::delay(10);
 	}
 }
