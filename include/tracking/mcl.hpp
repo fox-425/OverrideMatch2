@@ -69,7 +69,6 @@ struct MCL {
     const RangeReadings& readings
   );
 
-  void predict(float local_dx, float local_dy, float heading);
   void update(const RangeReadings& readings, float heading);
 
   Pose estimate() const;

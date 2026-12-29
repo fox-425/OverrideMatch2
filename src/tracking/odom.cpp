@@ -63,6 +63,9 @@ namespace Odom {
     R2.reset_position();
     pCDeg1 = 0;
     pCDeg2 = 0;
+    pRads = getRad();
     dPose << 0, 0, 0;
+    dPos1.setZero();
+    dPos2.setZero();
   }
 }

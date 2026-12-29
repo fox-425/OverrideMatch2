@@ -204,18 +204,6 @@ bool MCL::updateFromOdometry(
   return update(dx, dy, heading, readings);
 }
 
-void MCL::predict(float local_dx, float local_dy, float heading) {
-  float sin, cos;
-  __builtin_sincosf(heading, &sin, &cos);
-  const float dx =  local_dx * cos + local_dy * sin;
-  const float dy = -local_dx * sin + local_dy * cos;
-
-  if (!std::isfinite(dx) || !std::isfinite(dy) || !std::isfinite(heading)) {return;}
-
-  predictField(dx, dy);
-  estimate_ = weightedMean();
-}
-
 float MCL::raycast(
   float x,
   float y,
