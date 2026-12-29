@@ -11,5 +11,6 @@ double Heading::getRot(bool rads) {
 }
 
 bool Heading::is_installed() {return imu.is_installed();}
-int32_t Heading::reset(bool blocking) {return imu.reset();}
+int32_t Heading::reset(bool blocking) {return imu.reset(blocking);}
 bool Heading::is_calibrating() {return imu.is_calibrating();}
+int32_t Heading::set_rotation(double rot) {return imu.set_rotation(rot);}

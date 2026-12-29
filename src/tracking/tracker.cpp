@@ -6,6 +6,7 @@
 #include <limits>
 #include "tracking/mcl.hpp"
 #include "util/heading.h"
+#include "EMSG.h"
 
 extern pros::Distance D1;
 extern pros::Distance D2;
@@ -83,6 +84,7 @@ namespace Tracker {
     Odom::resetPos();
     Tracker::x = x;
     Tracker::y = y;
+    imu.set_rotation(rot);
     Tracker::rot = rot;
     mcl.resetGaussian(Pose{x,y},1);
   }
@@ -115,8 +117,8 @@ namespace Tracker {
 
     const std::array<SensorReading, 4> sensors{{
       {d1_offset_x, d1_offset_y, 0.0, 1.0, useD1 ? D1.get_distance() : 0, useD1},
-      {d2_offset_x, d2_offset_y, 0.0, -1.0, useD2 ? D2.get_distance() : 0, useD2},
-      {d3_offset_x, d3_offset_y, 1.0, 0.0, useD3 ? D3.get_distance() : 0, useD3},
+      {d2_offset_x, d2_offset_y, 1.0, 0.0, useD2 ? D2.get_distance() : 0, useD2},
+      {d3_offset_x, d3_offset_y, 0.0, -1.0, useD3 ? D3.get_distance() : 0, useD3},
       {d4_offset_x, d4_offset_y, -1.0, 0.0, useD4 ? D4.get_distance() : 0, useD4}
     }};
 
@@ -137,9 +139,7 @@ namespace Tracker {
     std::size_t y_count = 0;
 
     for (const SensorReading& sensor : sensors) {
-      if (!sensor.enabled || sensor.distance_mm <= 0 || sensor.distance_mm > sensor_limit_mm) {
-        continue;
-      }
+      if (!sensor.enabled || sensor.distance_mm <= 0 || sensor.distance_mm > sensor_limit_mm) {continue;}
 
       const double distance = sensor.distance_mm * inches_per_mm;
       const double offset_x = sensor.offset_x * cosine + sensor.offset_y * sine;
@@ -169,20 +169,15 @@ namespace Tracker {
         distance_to_y_wall = (y_wall - sensor_y) / direction_y;
       }
 
-      if (distance_to_x_wall < 0.0) {
-        distance_to_x_wall = std::numeric_limits<double>::infinity();
-      }
-      if (distance_to_y_wall < 0.0) {
-        distance_to_y_wall = std::numeric_limits<double>::infinity();
-      }
+      if (distance_to_x_wall < 0.0) {distance_to_x_wall = std::numeric_limits<double>::infinity();}
+      if (distance_to_y_wall < 0.0) {distance_to_y_wall = std::numeric_limits<double>::infinity();}
 
       const double x_estimate = x_wall - offset_x - distance * direction_x;
       const double y_estimate = y_wall - offset_y - distance * direction_y;
       const bool hits_x_wall = std::isfinite(distance_to_x_wall);
       const bool hits_y_wall = std::isfinite(distance_to_y_wall);
 
-      if (hits_x_wall && hits_y_wall
-          && std::abs(distance_to_x_wall - distance_to_y_wall) <= corner_tolerance) {
+      if (hits_x_wall && hits_y_wall && std::abs(distance_to_x_wall - distance_to_y_wall) <= corner_tolerance) {
         x_sum += x_estimate;
         y_sum += y_estimate;
         ++x_count;
@@ -197,7 +192,7 @@ namespace Tracker {
     }
 
     if (x_count == 0 || y_count == 0) {
-      pros::screen::print(pros::E_TEXT_SMALL, 11, "Distance reset: need wall readings");
+      EMSG::addText("Dist reset: need wall readings");
       return;
     }
 

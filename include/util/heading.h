@@ -12,4 +12,5 @@ struct Heading {
   bool is_installed();
   int32_t reset(bool blocking);
   bool is_calibrating();
+  int32_t set_rotation(double rot);
 };

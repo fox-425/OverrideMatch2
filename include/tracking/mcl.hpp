@@ -8,7 +8,7 @@
 /**
  * Field position in inches and continuous heading in radians.
  * At zero heading the robot faces +Y.
- * Counterclockwise rotation is positive.
+ * Clockwise rotation is positive.
  */
 struct Pose {
   float x = 0.0f;

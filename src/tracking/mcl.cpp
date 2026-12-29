@@ -132,11 +132,13 @@ void MCL::predictField(float dx, float dy) {
   const bool moving = dx != 0.0f || dy != 0.0f;
   const std::size_t count = particles_.size();
 
-  if (moving && cfg_.translation_noise > 0.0f) {
+  const float dDist = std::hypotf(dx,dy);
+  const float noise = cfg_.translation_noise*dDist;
+  if (moving && noise > 0.0f) {
     // Random noise generation remains scalar.
     for (std::size_t i = 0; i < count; ++i) {
-      particles_.x[i] += dx + randNum::getNorm(0.0f, cfg_.translation_noise);
-      particles_.y[i] += dy + randNum::getNorm(0.0f, cfg_.translation_noise);
+      particles_.x[i] += dx + randNum::getNorm(0.0f, noise);
+      particles_.y[i] += dy + randNum::getNorm(0.0f, noise);
 
       clampToField(i);
     }
@@ -185,7 +187,7 @@ bool MCL::update(
   float heading,
   const RangeReadings& readings
 ) {
-  if ( !std::isfinite(dX) || !std::isfinite(dY)) {return false;}
+  if ( !std::isfinite(dX) || !std::isfinite(dY) || !std::isfinite(heading)) {return false;}
   predictField(dX, dY);
   update(readings, heading);
 

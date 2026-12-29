@@ -45,9 +45,7 @@ void initialize() {
 	pros::Task driveTask(initBar);
 	pros::Task casdeTask(initCas);
 	pros::Task trackTask(Tracker::initialize);
-	// pros::Task displTask(Display::initscreen);
-
-	Tracker::setPos(0, 0, 0);
+	pros::Task displTask(Display::initscreen);
 }
 
 /**
