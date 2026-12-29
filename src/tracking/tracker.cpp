@@ -11,13 +11,12 @@ extern pros::Distance D2;
 extern pros::Distance D3;
 extern pros::Distance D4;
 
-using namespace localization;
-
+constexpr float fdh = 70.205f;
 std::vector<Wall> walls {
-  {-70.205,70.205,70.205,70.205}, // top
-  {70.205,70.205,-70.205,70.205}, // right
-  {-70.205,70.205,-70.205,-70.205}, // bottom
-  {-70.205,-70.205,-70.205,70.205} // left
+  {-fdh,fdh,fdh,fdh}, // top
+  {fdh,fdh,-fdh,fdh}, // right
+  {-fdh,fdh,-fdh,-fdh}, // bottom
+  {-fdh,-fdh,-fdh,fdh} // left
 };
 
 std::array<RangeSensor, 4> sensors = {{
@@ -28,15 +27,18 @@ std::array<RangeSensor, 4> sensors = {{
 }};
 
 MCLConfig config;
-MCL mcl(140.41, 140.41, walls, sensors, config);
+MCL mcl(
+  -70.205f, 70.205f,
+  -70.205f, 70.205f,
+  walls, sensors, config
+);
 
 namespace Tracker {
   void initialize() {
-    Pose startPose(72, 18, 0);
-    mcl.resetGaussian(startPose, 2.0); // generate starting particles around start pose with 2 std
     // mcl.resetUniform(0); // use if starting location is unknown
     const double odometryToField = 0; // angle offset if odom is bad
     
+    setPos(0,0,0);
     while (true) {
       // predict -> get est dx and dy from odom
       Odom::update();
@@ -81,6 +83,7 @@ namespace Tracker {
     Tracker::x = x;
     Tracker::y = y;
     Tracker::rot = rot;
+    mcl.resetGaussian(Pose{x,y,rot},1);
   }
 
   void distReset(bool useD1, bool useD2, bool useD3, bool useD4) {
@@ -158,10 +161,10 @@ namespace Tracker {
       double distance_to_y_wall = std::numeric_limits<double>::infinity();
       double y_wall = 0.0;
       if (direction_y > direction_epsilon) {
-        y_wall = 0.0;
+        y_wall = half_field;
         distance_to_y_wall = (y_wall - sensor_y) / direction_y;
       } else if (direction_y < -direction_epsilon) {
-        y_wall = -field_size;
+        y_wall = -half_field;
         distance_to_y_wall = (y_wall - sensor_y) / direction_y;
       }
 
@@ -198,7 +201,7 @@ namespace Tracker {
     }
 
     const double new_x = std::clamp(x_sum / static_cast<double>(x_count), -half_field, half_field);
-    const double new_y = std::clamp(y_sum / static_cast<double>(y_count), -field_size, 0.0);
+    const double new_y = std::clamp(y_sum / static_cast<double>(y_count), -half_field, half_field);
     setPos(new_x, new_y, pose_rot);
   }
 }
