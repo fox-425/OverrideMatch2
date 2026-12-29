@@ -1,7 +1,7 @@
 #include "auton.h"
 #include "move.h"
 #include "motion/drive.h"
-#include "tracker.h"
+#include "tracking/tracker.h"
 #include "EMSG.h"
 
 extern Drive chassis;

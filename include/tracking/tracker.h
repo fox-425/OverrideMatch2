@@ -1,8 +1,8 @@
 #pragma once
 
 #include "main.h"
-#include "odom.h"
-#include "ekf.hpp"
+#include "tracking/odom.h"
+#include "tracking/ekf.hpp"
 
 namespace Tracker {
   extern pros::Imu imu;

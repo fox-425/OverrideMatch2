@@ -1,10 +1,9 @@
 #include "main.h"
 #include "motion/control.h"
-#include "tracker.h"
+#include "tracking/tracker.h"
 #include "auton.h"
 
 #include "display.h"
-#include "odom.h"
 #include "EMSG.h"
 
 pros::Rotation R1(-19);
@@ -37,13 +36,15 @@ void initialize() {
 
 	R1.reset_position();
 	R2.reset_position();
-	imu.reset(false);
-	while (imu.is_calibrating()) {pros::delay(10);}
+	if (imu.is_installed()) {
+		imu.reset(false);
+		while (imu.is_calibrating()) {pros::delay(10);}
+	}
 
 	pros::Task driveTask(initBar);
 	pros::Task casdeTask(initCas);
 	pros::Task trackTask(Tracker::initialize);
-	pros::Task displTask(Display::initscreen);
+	// pros::Task displTask(Display::initscreen);
 
 	Tracker::setPos(0, 0, 0);
 }
@@ -53,16 +54,7 @@ void initialize() {
  * the VEX Competition Switch, following either autonomous or opcontrol. When
  * the robot is enabled, this task will exit.
  */
-void disabled() {
-	bool useD1 = false;
-	bool useD2 = true;
-	bool useD3 = true;
-	bool useD4 = true;
-	while (true) {
-
-		pros::delay(10);
-	}
-}
+void disabled() {}
 
 /**
  * Runs after initialize(), and before autonomous when connected to the Field
@@ -92,6 +84,219 @@ void autonomous() {
 	// Auton::test();
 }
 
+namespace {
+constexpr std::size_t PARTICLE_COUNT = 1000;
+constexpr int ITERATIONS = 40000;
+
+// Prevent the compiler from optimizing away benchmark results.
+volatile float benchmark_result = 0.0f;
+
+struct Particle {
+	float x;
+	float y;
+	float weight;
+};
+
+// Structure of arrays.
+struct ParticleSoA {
+	std::vector<float> x;
+	std::vector<float> y;
+	std::vector<float> weight;
+};
+
+// --------------------------------------------------
+// 1. Normal AoS implementation
+// --------------------------------------------------
+
+float essAoS(const std::vector<Particle>& particles) {
+    float sum = 0.0f;
+
+    for (const Particle& particle : particles) {
+        sum += particle.weight * particle.weight;
+    }
+
+    return 1.0f / sum;
+}
+
+// --------------------------------------------------
+// 2. AoS -> array -> NEON
+// --------------------------------------------------
+
+float essAoSArrayNEON(const std::vector<Particle>& particles) {
+    alignas(16) float weights[PARTICLE_COUNT];
+
+    // Convert AoS weights into a contiguous array.
+    for (std::size_t i = 0; i < PARTICLE_COUNT; ++i) {
+        weights[i] = particles[i].weight;
+    }
+
+    float32x4_t sum_vec = vdupq_n_f32(0.0f);
+
+    std::size_t i = 0;
+
+    for (; i + 4 <= PARTICLE_COUNT; i += 4) {
+        const float32x4_t w = vld1q_f32(&weights[i]);
+
+        sum_vec = vmlaq_f32(sum_vec, w, w);
+    }
+
+    // Horizontal reduction.
+    float32x2_t sum_pair = vadd_f32(
+        vget_low_f32(sum_vec),
+        vget_high_f32(sum_vec)
+    );
+
+    sum_pair = vpadd_f32(sum_pair, sum_pair);
+
+    float sum = vget_lane_f32(sum_pair, 0);
+
+    // Handle remaining elements.
+    for (; i < PARTICLE_COUNT; ++i) {
+        sum += weights[i] * weights[i];
+    }
+
+    return 1.0f / sum;
+}
+
+// --------------------------------------------------
+// 3. SoA scalar implementation
+// --------------------------------------------------
+
+float essSoAScalar(const ParticleSoA& particles) {
+    float sum = 0.0f;
+
+    for (std::size_t i = 0; i < PARTICLE_COUNT; ++i) {
+        const float w = particles.weight[i];
+        sum += w * w;
+    }
+
+    return 1.0f / sum;
+}
+
+// --------------------------------------------------
+// 4. SoA NEON implementation
+// --------------------------------------------------
+
+float essSoANEON(const ParticleSoA& particles) {
+    float32x4_t sum_vec = vdupq_n_f32(0.0f);
+
+    const float* weights = particles.weight.data();
+
+    std::size_t i = 0;
+
+    for (; i + 4 <= PARTICLE_COUNT; i += 4) {
+        const float32x4_t w = vld1q_f32(&weights[i]);
+
+        sum_vec = vmlaq_f32(sum_vec, w, w);
+    }
+
+    // Horizontal reduction.
+    float32x2_t sum_pair = vadd_f32(
+        vget_low_f32(sum_vec),
+        vget_high_f32(sum_vec)
+    );
+
+    sum_pair = vpadd_f32(sum_pair, sum_pair);
+
+    float sum = vget_lane_f32(sum_pair, 0);
+
+    for (; i < PARTICLE_COUNT; ++i) {
+        const float w = weights[i];
+        sum += w * w;
+    }
+
+    return 1.0f / sum;
+}
+
+// --------------------------------------------------
+// Benchmark runner
+// --------------------------------------------------
+
+template <typename Function>
+void benchmark(const char* name, Function function, int line) {
+    // Warm up.
+    for (int i = 0; i < 100; ++i) {
+        benchmark_result = function();
+    }
+
+    const std::uint64_t start = pros::micros();
+
+    for (int i = 0; i < ITERATIONS; ++i) {
+			benchmark_result = function();
+    }
+
+    const std::uint64_t elapsed = pros::micros() - start;
+
+    const float average_us =
+        static_cast<float>(elapsed) / ITERATIONS;
+
+    pros::screen::print(
+			pros::E_TEXT_SMALL,
+			static_cast<std::int16_t>(line),
+			"%s: %.4f us/call (%.2f ms total)",
+			name,
+			average_us,
+			static_cast<float>(elapsed) / 1000.0f
+    );
+}
+
+void runESSBenchmark() {
+    std::vector<Particle> aos(PARTICLE_COUNT);
+
+    ParticleSoA soa;
+    soa.x.resize(PARTICLE_COUNT);
+    soa.y.resize(PARTICLE_COUNT);
+    soa.weight.resize(PARTICLE_COUNT);
+
+    float total = 0.0f;
+
+    for (std::size_t i = 0; i < PARTICLE_COUNT; ++i) {
+        const float w = 1.0f + static_cast<float>((i * 37) % 100) / 100.0f;
+
+        aos[i].x = static_cast<float>(i);
+        aos[i].y = static_cast<float>(i);
+        aos[i].weight = w;
+
+        total += w;
+    }
+
+    for (std::size_t i = 0; i < PARTICLE_COUNT; ++i) {
+        const float w = aos[i].weight / total;
+
+        aos[i].weight = w;
+        soa.weight[i] = w;
+
+        soa.x[i] = aos[i].x;
+        soa.y[i] = aos[i].y;
+    }
+
+    pros::screen::erase();
+
+    pros::screen::print(pros::E_TEXT_SMALL, 0, "========== ESS BENCHMARK ==========");
+    pros::screen::print(pros::E_TEXT_SMALL, 1, "Particles: %zu", PARTICLE_COUNT);
+    pros::screen::print(pros::E_TEXT_SMALL, 2, "Iterations: %d", ITERATIONS);
+
+    benchmark("AoS scalar", [&]() {
+			return essAoS(aos);
+    }, 3);
+
+    benchmark("AoS -> array -> NEON", [&]() {
+			return essAoSArrayNEON(aos);
+    }, 4);
+
+    benchmark("SoA scalar", [&]() {
+			return essSoAScalar(soa);
+    }, 5);
+
+    benchmark("SoA NEON", [&]() {
+			return essSoANEON(soa);
+    }, 6);
+
+    pros::screen::print(pros::E_TEXT_SMALL, 7, "===================================");
+}
+
+} // namespace
+
 /**
  * Runs the operator control code. This function will be started in its own task
  * with the default priority and stack size whenever the robot is enabled via
@@ -106,51 +311,16 @@ void autonomous() {
  * task, not resume it from where it left off.
  */
 void opcontrol() {
-	/*
-	const double initial_x = Tracker::x;
-	const double initial_y = Tracker::y;
-	const double initial_rot = Tracker::rot;
-	const double start_imu = imu.get_rotation();
-	const double start_r1 = R1.get_position();
-	const double start_r2 = R2.get_position();
-
-	Drive::mv(3000, -3000, -3000, 3000);
-	pros::delay(5000);
-	Drive::brake();
-
-	constexpr double pi = M_PI;
-	const double delta_theta = (imu.get_rotation() - start_imu) * pi / 180.0;
-	const double delta_r1 =
-		(R1.get_position() - start_r1) / 100.0 * Odom::odomCirc / 360.0;
-	const double delta_r2 =
-		(R2.get_position() - start_r2) / 100.0 * Odom::odomCirc / 360.0;
-
-	if (std::isfinite(delta_theta) && std::fabs(delta_theta) >= 0.5) {
-		// During an in-place spin, Odom's dist / dTheta + offset term should be zero.
-		const double offset_r1 = -delta_r1 / delta_theta;
-		const double offset_r2 = -delta_r2 / delta_theta;
-		const double average_offset = (offset_r1 - offset_r2) / 2.0;
-
-		if (std::isfinite(offset_r1) && std::isfinite(offset_r2)
-				&& std::isfinite(average_offset)) {
-			EMSG::setText(std::to_string(average_offset) + "|" + std::to_string(offset_r1) + "|" + std::to_string(offset_r2));
-		} else {
-			pros::screen::print(pros::E_TEXT_SMALL, 9, "Odom offset calibration invalid");
-		}
-	} else {
-		pros::screen::print(pros::E_TEXT_SMALL, 9, "Odom spin calibration too small");
-	}
-	*/
-
-	// Tracker::setPos(initial_x, initial_y, initial_rot);
-
-	uint8_t prev = 0;
-	chassis.claw.setVal(false);
-	chassis.bar.setTarA(chassis.bar.A_LOW);
-	chassis.cas.timeOut = 0;
-	while(true) {
-		prev = control.digital(prev);
-		control.analog(false);
-		pros::delay(10);
-	}
+	pros::delay(1000);
+	runESSBenchmark();
+	while (true){pros::delay(10);}
+	// uint8_t prev = 0;
+	// chassis.claw.setVal(false);
+	// chassis.bar.setTarA(chassis.bar.A_LOW);
+	// chassis.cas.timeOut = 0;
+	// while(true) {
+	// 	prev = control.digital(prev);
+	// 	control.analog(false);
+	// 	pros::delay(10);
+	// }
 }

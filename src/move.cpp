@@ -2,9 +2,9 @@
 
 #include "config.h"
 #include "motion/drive.h"
-#include "odom.h"
+#include "tracking/odom.h"
 #include "pid.h"
-#include "tracker.h"
+#include "tracking/tracker.h"
 
 #include <algorithm>
 #include <array>

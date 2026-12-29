@@ -1,6 +1,6 @@
 #include "display.h"
 #include "motion/drive.h"
-#include "tracker.h"
+#include "tracking/tracker.h"
 #include "auton.h"
 #include "EMSG.h"
 
@@ -28,8 +28,8 @@ namespace Display {
       pros::screen::print(pros::E_TEXT_SMALL, 7, "Drive C: %02d %02d %02d %02d", chassis.M1.get_temperature(), chassis.M2.get_temperature(), chassis.M3.get_temperature(), chassis.M4.get_temperature());
 		  pros::screen::print(pros::E_TEXT_SMALL, 8, "Drive MV: %07d %07d %07d %07d", chassis.M1.get_voltage(), chassis.M2.get_voltage(), chassis.M3.get_voltage(), chassis.M4.get_voltage());
 		  pros::screen::print(pros::E_TEXT_SMALL, 9, "TarA barA: %05.2f %09.2f", chassis.bar.pid.target, chassis.bar.getAngle());
-      pros::screen::print(pros::E_TEXT_SMALL, 10, "casMV Ext: %09.2f %05.2f", 0, ext); // fix cas mv
-      pros::screen::print(pros::E_TEXT_SMALL, 11, "Dist: %07.2f %07.2f %07.2f %07.2f", D1.get_distance()/25.4, D2.get_distance()/25.4, D3.get_distance()/25.4, D4.get_distance()/25.4);
+      pros::screen::print(pros::E_TEXT_SMALL, 10,"casMV Ext: %09.2f %05.2f", 0, ext); // fix cas mv
+      pros::screen::print(pros::E_TEXT_SMALL, 11,"Dist: %07.2f %07.2f %07.2f %07.2f", D1.get_distance()/25.4, D2.get_distance()/25.4, D3.get_distance()/25.4, D4.get_distance()/25.4);
 
       pros::delay(100);
     }

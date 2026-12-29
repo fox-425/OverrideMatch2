@@ -1,20 +1,61 @@
-#include "tracker.h"
+#include "tracking/tracker.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
+#include "tracking/mcl.hpp"
 
 extern pros::Distance D1;
 extern pros::Distance D2;
 extern pros::Distance D3;
 extern pros::Distance D4;
 
+using namespace localization;
+
+std::vector<Wall> walls {
+  {-70.205,70.205,70.205,70.205}, // top
+  {70.205,70.205,-70.205,70.205}, // right
+  {-70.205,70.205,-70.205,-70.205}, // bottom
+  {-70.205,-70.205,-70.205,70.205} // left
+};
+
+std::array<RangeSensor, 4> sensors = {{
+  {0, 5, 0.0},          // Front D1
+  {0, -5, M_PI},        // Back D2
+  {5, 0, -M_PI / 2.0},  // Right D3
+  {-5, 0, M_PI / 2.0}   // Left D4
+}};
+
+MCLConfig config;
+MCL mcl(140.41, 140.41, walls, sensors, config);
+
 namespace Tracker {
   void initialize() {
+    Pose startPose(72, 18, 0);
+    mcl.resetGaussian(startPose, 2.0); // generate starting particles around start pose with 2 std
+    // mcl.resetUniform(0); // use if starting location is unknown
+    const double odometryToField = 0; // angle offset if odom is bad
+    
     while (true) {
       // predict -> get est dx and dy from odom
       Odom::update();
+
+      auto ranges = RangeReadings::fromMillimeters({
+        D1.get(),
+        D2.get(),
+        D3.get(),
+        D4.get()
+      });
+
+      mcl.updateFromOdometry(
+        Odom::dPose(0),
+        Odom::dPose(1),
+        Odom::pRads,
+        odometryToField,
+        ranges
+      );
+      Pose pose = mcl.estimate();
 
       // get covariance
       // EKF::update(Odom::dPose(0), Odom::dPose(1), Odom::dPose(2));
@@ -25,8 +66,11 @@ namespace Tracker {
       // y += EKF::dPose(1);
       // rot += EKF::dPose(2);
 
-      x += Odom::dPose(0);
-      y += Odom::dPose(1);
+      // x += Odom::dPose(0);
+      // y += Odom::dPose(1);
+      x = pose.x;
+      y = pose.y;
+      rot = pose.theta;
 
       pros::delay(10);
     }
