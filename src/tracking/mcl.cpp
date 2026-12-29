@@ -89,8 +89,7 @@ void MCL::clampToField(std::size_t i) {
   particles_.y[i] = std::clamp(particles_.y[i], min_y_, max_y_);
 }
 
-void MCL::resetWeights(float theta) {
-  heading_ = theta;
+void MCL::resetWeights() {
   fast_likelihood_ = 0.0f;
   slow_likelihood_ = 0.0f;
 
@@ -105,38 +104,31 @@ void MCL::resetWeights(float theta) {
   estimate_ = weightedMean();
 }
 
-void MCL::resetUniform(float theta) {
-  if (!std::isfinite(theta)) {return;}
-
+void MCL::resetUniform() {
   for (std::size_t i = 0; i < particles_.size(); ++i) {
-    particles_.x[i] = randNum::getUni() * (max_x_ - min_x_);
-    particles_.y[i] = randNum::getUni() * (max_y_ - min_y_);
+    particles_.x[i] = min_x_+ randNum::getUni() * (max_x_ - min_x_);
+    particles_.y[i] = min_y_+ randNum::getUni() * (max_y_ - min_y_);
   }
-
-  resetWeights(theta);
+  resetWeights();
 }
 
 void MCL::resetGaussian(const Pose& mean, float position_sd) {
-  if (!std::isfinite(mean.x) ||
+  if (
+    !std::isfinite(mean.x) ||
     !std::isfinite(mean.y) ||
-    !std::isfinite(mean.theta) ||
     !std::isfinite(position_sd) ||
-    position_sd < 0.0f) {
-    return;
-  }
+    position_sd < 0.0f
+  ) {return;}
 
   for (std::size_t i = 0; i < particles_.size(); ++i) {
     particles_.x[i] = randNum::getNorm(mean.x, position_sd);
     particles_.y[i] = randNum::getNorm(mean.y, position_sd);
     clampToField(i);
   }
-
-  resetWeights(mean.theta);
+  resetWeights();
 }
 
-void MCL::predictField(float dx, float dy, float theta) {
-  heading_ = theta;
-
+void MCL::predictField(float dx, float dy) {
   const bool moving = dx != 0.0f || dy != 0.0f;
   const std::size_t count = particles_.size();
 
@@ -148,7 +140,6 @@ void MCL::predictField(float dx, float dy, float theta) {
 
       clampToField(i);
     }
-
     return;
   }
 
@@ -191,64 +182,35 @@ void MCL::predictField(float dx, float dy, float theta) {
 bool MCL::update(
   float dX,
   float dY,
-  float theta,
+  float heading,
   const RangeReadings& readings
 ) {
-  if (!std::isfinite(dX) ||
-      !std::isfinite(dY) ||
-      !std::isfinite(theta)) {
-      return false;
-  }
-
-  predictField(dX, dY, theta);
-  update(readings);
+  if ( !std::isfinite(dX) || !std::isfinite(dY)) {return false;}
+  predictField(dX, dY);
+  update(readings, heading);
 
   return true;
 }
 
 bool MCL::updateFromOdometry(
-  float odom_dx,
-  float odom_dy,
-  float clockwise_rotation,
-  float odometry_to_field,
+  float dx,
+  float dy,
+  float heading,
   const RangeReadings& readings
 ) {
-  if (!std::isfinite(odom_dx) ||
-    !std::isfinite(odom_dy) ||
-    !std::isfinite(clockwise_rotation) ||
-    !std::isfinite(odometry_to_field))
-  {return false;}
-
-  const float cosine = std::cos(odometry_to_field);
-  const float sine = std::sin(odometry_to_field);
-
-  const float dx = odom_dx * cosine - odom_dy * sine;
-  const float dy = odom_dx * sine + odom_dy * cosine;
-
-  return update(
-    dx,
-    dy,
-    odometry_to_field - clockwise_rotation,
-    readings
-  );
+  if (!std::isfinite(dx) || !std::isfinite(dy) || !std::isfinite(heading)) {return false;}
+  return update(dx, dy, heading, readings);
 }
 
-void MCL::predict(float local_dx, float local_dy, float dtheta) {
-  const float theta = heading_ + dtheta;
-  const float midpoint = heading_ + 0.5f * dtheta;
+void MCL::predict(float local_dx, float local_dy, float heading) {
+  float sin, cos;
+  __builtin_sincosf(heading, &sin, &cos);
+  const float dx =  local_dx * cos + local_dy * sin;
+  const float dy = -local_dx * sin + local_dy * cos;
 
-  const float cosine = std::cos(midpoint);
-  const float sine = std::sin(midpoint);
+  if (!std::isfinite(dx) || !std::isfinite(dy) || !std::isfinite(heading)) {return;}
 
-  const float dx = local_dx * cosine - local_dy * sine;
-  const float dy = local_dx * sine + local_dy * cosine;
-
-  if (!std::isfinite(dx) ||
-    !std::isfinite(dy) ||
-    !std::isfinite(theta))
-  {return;}
-
-  predictField(dx, dy, theta);
+  predictField(dx, dy);
   estimate_ = weightedMean();
 }
 
@@ -285,31 +247,25 @@ float MCL::raycast(
   return nearest;
 }
 
-void MCL::update(const RangeReadings& readings) {
-  const  float cosine = std::cos(heading_);
-  const float sine = std::sin(heading_);
+void MCL::update(const RangeReadings& readings, float heading) {
+  float sin,cos;
+  __builtin_sincosf(heading, &sin, &cos);
 
   std::array<Observation, 4> observations{};
   std::size_t observation_count = 0;
 
   for (std::size_t i = 0; i < sensors_.size(); ++i) {
     const float distance = readings.distance[i];
-
-    if (
-      !std::isfinite(distance) ||
-      distance <= 0.0f ||
-      distance > cfg_.max_range)
-    {continue;}
-
+    if ( !std::isfinite(distance) || distance <= 0.0f || distance > cfg_.max_range) {continue;}
     const RangeSensor& sensor = sensors_[i];
-    const float angle = heading_ + sensor.angle;
+    const float angle = heading + sensor.angle;
 
+    float s,c;
+    __builtin_sincosf(angle, &s, &c);
     observations[observation_count++] = {
-      sensor.x * cosine - sensor.y * sine,
-      sensor.x * sine + sensor.y * cosine,
-      -std::sin(angle),
-      std::cos(angle),
-      distance
+      sensor.x * cos + sensor.y * sin,
+      -sensor.x * sin + sensor.y * cos,
+      s, c, distance
     };
   }
 
@@ -348,7 +304,7 @@ void MCL::update(const RangeReadings& readings) {
   }
 
   if (total_weight <= 0.0f || !std::isfinite(total_weight)) {
-    resetWeights(heading_);
+    resetWeights();
     return;
   }
 
@@ -460,7 +416,7 @@ Pose MCL::weightedMean() const {
     y_total += particles_.y[i] * particles_.weight[i];
   }
 
-  return Pose{x_total, y_total, heading_};
+  return Pose{x_total, y_total};
 }
 
 Pose MCL::estimate() const {return estimate_;}
@@ -489,6 +445,4 @@ float MCL::effectiveSampleSize() const {
   return total > 0.0f ? 1.0f / total : 0.0f;
 }
 
-std::size_t MCL::particleCount() const {
-  return particles_.size();
-}
+std::size_t MCL::particleCount() const {return particles_.size();}

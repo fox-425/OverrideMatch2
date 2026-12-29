@@ -5,7 +5,6 @@
 #include "tracking/ekf.hpp"
 
 namespace Tracker {
-  extern pros::Imu imu;
   inline constexpr double qx = 0.01;
   inline constexpr double qy = 0.01;
   inline constexpr double qrot = 0.01;

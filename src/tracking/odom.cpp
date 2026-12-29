@@ -1,15 +1,16 @@
 #include "tracking/odom.h"
+#include "util/heading.h"
 
 extern pros::Rotation R1;
 extern pros::Rotation R2;
-extern pros::Imu imu;
+extern Heading imu;
 
 namespace Odom {
   static double degToIn(double d_deg) {
     constexpr double mult = odomCirc / 360.0;
     return d_deg * mult;
   }
-  static double getRad() {return imu.get_rotation() * M_PI / 180.0;}
+  static double getRad() {return imu.getRot(true);}
 
   void update() {
     double rads = getRad();

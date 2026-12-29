@@ -2,13 +2,14 @@
 #include "motion/control.h"
 #include "tracking/tracker.h"
 #include "auton.h"
+#include "util/heading.h"
 
 #include "display.h"
 #include "EMSG.h"
 
+Heading imu(2);
 pros::Rotation R1(-19);
 pros::Rotation R2(-9);
-pros::Imu imu(2);
 pros::Distance D1(3);
 pros::Distance D2(4);
 pros::Distance D3(5);

@@ -5,25 +5,27 @@
 #include <cmath>
 #include <limits>
 #include "tracking/mcl.hpp"
+#include "util/heading.h"
 
 extern pros::Distance D1;
 extern pros::Distance D2;
 extern pros::Distance D3;
 extern pros::Distance D4;
+extern Heading imu;
 
 constexpr float fdh = 70.205f;
 std::vector<Wall> walls {
-  {-fdh,fdh,fdh,fdh}, // top
-  {fdh,fdh,-fdh,fdh}, // right
-  {-fdh,fdh,-fdh,-fdh}, // bottom
-  {-fdh,-fdh,-fdh,fdh} // left
+  {-fdh, fdh, fdh, fdh}, // top
+  { fdh, fdh, fdh,-fdh}, // right
+  { fdh,-fdh,-fdh,-fdh}, // bottom
+  {-fdh,-fdh,-fdh, fdh} // left
 };
 
 std::array<RangeSensor, 4> sensors = {{
   {0, 5, 0.0},          // Front D1
-  {0, -5, M_PI},        // Back D2
-  {5, 0, -M_PI / 2.0},  // Right D3
-  {-5, 0, M_PI / 2.0}   // Left D4
+  {5, 0,  M_PI / 2.0},  // Right D2
+  {0, -5, M_PI},        // Back D3
+  {-5, 0,-M_PI / 2.0}   // Left D4
 }};
 
 MCLConfig config;
@@ -53,8 +55,7 @@ namespace Tracker {
       mcl.updateFromOdometry(
         Odom::dPose(0),
         Odom::dPose(1),
-        Odom::pRads,
-        odometryToField,
+        imu.getRot(true),
         ranges
       );
       Pose pose = mcl.estimate();
@@ -72,7 +73,7 @@ namespace Tracker {
       // y += Odom::dPose(1);
       x = pose.x;
       y = pose.y;
-      rot = pose.theta;
+      rot = imu.getRot(false);
 
       pros::delay(10);
     }
@@ -83,7 +84,7 @@ namespace Tracker {
     Tracker::x = x;
     Tracker::y = y;
     Tracker::rot = rot;
-    mcl.resetGaussian(Pose{x,y,rot},1);
+    mcl.resetGaussian(Pose{x,y},1);
   }
 
   void distReset(bool useD1, bool useD2, bool useD3, bool useD4) {
@@ -122,7 +123,7 @@ namespace Tracker {
     const double pose_x = x;
     const double pose_y = y;
     const double pose_rot = rot;
-    const double heading = Odom::pRads - pose_rot;
+    const double heading = imu.getRot(true);
     if (!std::isfinite(pose_x) || !std::isfinite(pose_y) || !std::isfinite(heading)) {
       pros::screen::print(pros::E_TEXT_SMALL, 11, "Distance reset: invalid pose");
       return;

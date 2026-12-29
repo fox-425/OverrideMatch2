@@ -13,7 +13,6 @@
 struct Pose {
   float x = 0.0f;
   float y = 0.0f;
-  float theta = 0.0f;
 };
 
 struct Wall {
@@ -53,26 +52,25 @@ struct MCL {
     const MCLConfig& config = MCLConfig()
   );
 
-  void resetUniform(float theta = 0.0f);
+  void resetUniform();
   void resetGaussian(const Pose& mean, float position_sd);
 
   bool update(
-      float dX,
-      float dY,
-      float theta,
-      const RangeReadings& readings
+    float dX,
+    float dY,
+    float heading,
+    const RangeReadings& readings
   );
 
   bool updateFromOdometry(
-      float odom_dx,
-      float odom_dy,
-      float clockwise_rotation,
-      float odometry_to_field,
-      const RangeReadings& readings
+    float dx,
+    float dy,
+    float heading,
+    const RangeReadings& readings
   );
 
-  void predict(float local_dx, float local_dy, float dtheta);
-  void update(const RangeReadings& readings);
+  void predict(float local_dx, float local_dy, float heading);
+  void update(const RangeReadings& readings, float heading);
 
   Pose estimate() const;
   float effectiveSampleSize() const;
@@ -120,15 +118,14 @@ struct MCL {
   Particles particles_;
   Particles next_;
 
-  float heading_ = 0.0f;
   Pose estimate_{};
 
   float fast_likelihood_ = 0.0f;
   float slow_likelihood_ = 0.0f;
 
   void clampToField(std::size_t i);
-  void resetWeights(float theta);
-  void predictField(float dx, float dy, float theta);
+  void resetWeights();
+  void predictField(float dx, float dy);
 
   float raycast(
     float x,
