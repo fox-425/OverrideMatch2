@@ -10,11 +10,15 @@
 Heading imu(2);
 pros::Rotation R1(-19);
 pros::Rotation R2(-9);
-pros::Distance D1(3);
-pros::Distance D2(4);
-pros::Distance D3(5);
-pros::Distance D4(12);
+// pros::Distance D1(3);
+// pros::Distance D2(4);
+// pros::Distance D3(5);
+// pros::Distance D4(12);
 Dist DC(21);
+Dist D1(3);
+Dist D2(4);
+Dist D3(5);
+Dist D4(12);
 
 Cascade cas(DC, 2400, 100, 0);
 Bar bar(35, 0, 50);

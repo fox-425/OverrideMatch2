@@ -8,7 +8,7 @@ namespace randNum {
     x ^= x << 5;
     rng_state_ = x;
     constexpr float mult = 1.0 / 4294967296.0;
-    return (static_cast<float>(x) + 0.5) * mult;
+    return (static_cast<float>(x >> 8) + 0.5f) * (1.0f / 16777216.0f);
   }
 
   void setNorm() {

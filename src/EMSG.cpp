@@ -2,6 +2,14 @@
 
 namespace EMSG {
   void clearText() {MSG = "";}
-  void addText(std::string str) {MSG += str;}
-  void setText(std::string str) {MSG = str;}
+  void addText(std::string str) {
+    mutex.lock();
+    MSG += str;
+    mutex.give();
+  }
+  void setText(std::string str) {
+    mutex.lock();
+    MSG = str;
+    mutex.give();
+  }
 }

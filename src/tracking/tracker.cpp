@@ -6,12 +6,13 @@
 #include <limits>
 #include "tracking/mcl.hpp"
 #include "util/heading.h"
+#include "util/dist.h"
 #include "EMSG.h"
 
-extern pros::Distance D1;
-extern pros::Distance D2;
-extern pros::Distance D3;
-extern pros::Distance D4;
+extern Dist D1;
+extern Dist D2;
+extern Dist D3;
+extern Dist D4;
 extern Heading imu;
 
 constexpr float fdh = 70.205f;
@@ -23,10 +24,10 @@ std::vector<Wall> walls {
 };
 
 std::array<RangeSensor, 4> sensors = {{
-  {0, 5, 0.0},          // Front D1
-  {5, 0,  M_PI / 2.0},  // Right D2
-  {0, -5, M_PI},        // Back D3
-  {-5, 0,-M_PI / 2.0}   // Left D4
+  {0, 0, 0.0},          // Front D1
+  {0, 0,  M_PI / 2.0},  // Right D2
+  {0, -0, M_PI},        // Back D3
+  {-0, 0,-M_PI / 2.0}   // Left D4
 }};
 
 MCLConfig config;
@@ -38,25 +39,41 @@ MCL mcl(
 
 namespace Tracker {
   void initialize() {
-    // mcl.resetUniform(0); // use if starting location is unknown
-    const double odometryToField = 0; // angle offset if odom is bad
-    
     setPos(0,0,0);
+    // mcl.resetUniform(); // use if starting location is unknown
+    int count = 0;
     while (true) {
+      const uint64_t startMicro = pros::micros();
       // predict -> get est dx and dy from odom
       Odom::update();
 
-      auto ranges = RangeReadings::fromMillimeters({
-        D1.get(),
-        D2.get(),
-        D3.get(),
-        D4.get()
-      });
+      // auto ranges = RangeReadings::fromMillimeters({
+      //   D1.get(),
+      //   D2.get(),
+      //   D3.get(),
+      //   D4.get()
+      // });
+      // auto ranges = RangeReadings::in({D1.getIN(),D2.getIN(),D3.getIN(),D4.getIN()});
+      float simD1 = 70.205;
+      float simD2 = 70.205;
+      float simD3 = 70.205;
+      float simD4 = 70.205;
+      float simdx = 0;
+      float simdy = 0.1;
+      simD1 -= simdy;
+      simD2 -= simdx;
+      simD3 += simdy;
+      simD4 += simdx;
+      // simD1 = randNum::getNorm(simD1, 2);
+      // simD2 = randNum::getNorm(simD2, 2);
+      // simD3 = randNum::getNorm(simD3, 2);
+      // simD4 = randNum::getNorm(simD4, 2);
+      auto ranges = RangeReadings::in({simD1,simD2,simD3,simD4});
 
       mcl.updateFromOdometry(
-        Odom::dPose(0),
-        Odom::dPose(1),
-        imu.getRot(true),
+        simdx, //Odom::dPose(0),
+        simdy, //Odom::dPose(1),
+        0, //imu.getRot(true),
         ranges
       );
       Pose pose = mcl.estimate();
@@ -75,8 +92,13 @@ namespace Tracker {
       x = pose.x;
       y = pose.y;
       rot = imu.getRot(false);
+      
+      const uint64_t durMicro = pros::micros()-startMicro;
+      EMSG::setText(std::format("{:05d} {:09d}", count, durMicro));
+      count++;
 
-      pros::delay(10);
+      if (count >= 100) {while(true){pros::delay(10);}}
+      pros::delay(100);
     }
   }
 
@@ -116,10 +138,10 @@ namespace Tracker {
     };
 
     const std::array<SensorReading, 4> sensors{{
-      {d1_offset_x, d1_offset_y, 0.0, 1.0, useD1 ? D1.get_distance() : 0, useD1},
-      {d2_offset_x, d2_offset_y, 1.0, 0.0, useD2 ? D2.get_distance() : 0, useD2},
-      {d3_offset_x, d3_offset_y, 0.0, -1.0, useD3 ? D3.get_distance() : 0, useD3},
-      {d4_offset_x, d4_offset_y, -1.0, 0.0, useD4 ? D4.get_distance() : 0, useD4}
+      {d1_offset_x, d1_offset_y, 0.0, 1.0, useD1 ? D1.getMM() : 0, useD1},
+      {d2_offset_x, d2_offset_y, 1.0, 0.0, useD2 ? D2.getMM() : 0, useD2},
+      {d3_offset_x, d3_offset_y, 0.0, -1.0, useD3 ? D3.getMM() : 0, useD3},
+      {d4_offset_x, d4_offset_y, -1.0, 0.0, useD4 ? D4.getMM() : 0, useD4}
     }};
 
     const double pose_x = x;

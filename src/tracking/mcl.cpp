@@ -1,13 +1,5 @@
 #include "mcl.hpp"
 
-#include <algorithm>
-#include <arm_neon.h>
-#include <cmath>
-#include <limits>
-#include <stdexcept>
-
-#include "tracking/rand.h"
-
 static constexpr float two_pi = 6.28318530718f;
 static constexpr float parallel_tolerance = 1e-9f;
 static constexpr float outlier_likelihood = 0.05f;
@@ -18,7 +10,7 @@ static constexpr float fast_gain = 0.1f;
 static constexpr float slow_gain = 0.001f;
 static constexpr float resample_ratio = 0.9f;
 static constexpr float max_injection_fraction = 0.2f;
-static constexpr float injection_sd = 1.5f;
+static constexpr float injection_sd = 0.5f;
 
 /**
  * Horizontal sum of four NEON float lanes.
@@ -37,15 +29,19 @@ RangeReadings RangeReadings::fromMillimeters(const std::array<std::int32_t, 4>& 
   RangeReadings ranges;
   for (std::size_t i = 0; i < readings.size(); ++i) {
     const std::int32_t reading = readings[i];
-
-    if (reading > 0 &&
-      reading != no_distance_detection &&
-      reading != std::numeric_limits<std::int32_t>::max()) {
-
+    if (reading > 0 && reading != no_distance_detection && reading != std::numeric_limits<std::int32_t>::max()) {
       ranges.distance[i] = static_cast<float>(reading) / millimeters_per_inch;
     }
   }
-
+  return ranges;
+}
+RangeReadings RangeReadings::in(const std::array<float, 4>& readings) {
+  RangeReadings ranges;
+  constexpr float lim = std::numeric_limits<float>::max();
+  for (std::size_t i = 0; i < readings.size(); ++i) {
+    const std::int32_t reading = readings[i];
+    if (reading > 0 && reading != no_distance_detection && reading != lim) {ranges.distance[i] = reading;}
+  }
   return ranges;
 }
 
@@ -129,56 +125,52 @@ void MCL::resetGaussian(const Pose& mean, float position_sd) {
 }
 
 void MCL::predictField(float dx, float dy) {
-  const bool moving = dx != 0.0f || dy != 0.0f;
+  // const bool moving = dx != 0.0f || dy != 0.0f;
   const std::size_t count = particles_.size();
 
   const float dDist = std::hypotf(dx,dy);
   const float noise = cfg_.translation_noise*dDist;
-  if (moving && noise > 0.0f) {
-    // Random noise generation remains scalar.
-    for (std::size_t i = 0; i < count; ++i) {
-      particles_.x[i] += dx + randNum::getNorm(0.0f, noise);
-      particles_.y[i] += dy + randNum::getNorm(0.0f, noise);
-
-      clampToField(i);
-    }
-    return;
-  }
-
-  // No random noise: vectorize translation and field clamping.
-  const float32x4_t vx = vdupq_n_f32(dx);
-  const float32x4_t vy = vdupq_n_f32(dy);
-
-  const float32x4_t min_x = vdupq_n_f32(min_x_);
-  const float32x4_t min_y = vdupq_n_f32(min_y_);
-  const float32x4_t max_x = vdupq_n_f32(max_x_);
-  const float32x4_t max_y = vdupq_n_f32(max_y_);
-
-  std::size_t i = 0;
-
-  for (; i + 4 <= count; i += 4) {
-    float32x4_t x = vld1q_f32(&particles_.x[i]);
-    float32x4_t y = vld1q_f32(&particles_.y[i]);
-
-    x = vaddq_f32(x, vx);
-    y = vaddq_f32(y, vy);
-
-    x = vmaxq_f32(x, min_x);
-    y = vmaxq_f32(y, min_y);
-
-    x = vminq_f32(x, max_x);
-    y = vminq_f32(y, max_y);
-
-    vst1q_f32(&particles_.x[i], x);
-    vst1q_f32(&particles_.y[i], y);
-  }
-
-  for (; i < count; ++i) {
-    particles_.x[i] += dx;
-    particles_.y[i] += dy;
+  // if (noise < 1e-6) {noise = 0.01;}
+  for (std::size_t i = 0; i < count; ++i) {
+    particles_.x[i] += randNum::getNorm(dx, noise);
+    particles_.y[i] += randNum::getNorm(dy, noise);
 
     clampToField(i);
   }
+
+  // // No random noise: vectorize translation and field clamping.
+  // const float32x4_t vx = vdupq_n_f32(dx);
+  // const float32x4_t vy = vdupq_n_f32(dy);
+
+  // const float32x4_t min_x = vdupq_n_f32(min_x_);
+  // const float32x4_t min_y = vdupq_n_f32(min_y_);
+  // const float32x4_t max_x = vdupq_n_f32(max_x_);
+  // const float32x4_t max_y = vdupq_n_f32(max_y_);
+
+  // std::size_t i = 0;
+  // for (; i + 4 <= count; i += 4) {
+  //   float32x4_t x = vld1q_f32(&particles_.x[i]);
+  //   float32x4_t y = vld1q_f32(&particles_.y[i]);
+
+  //   x = vaddq_f32(x, vx);
+  //   y = vaddq_f32(y, vy);
+
+  //   x = vmaxq_f32(x, min_x);
+  //   y = vmaxq_f32(y, min_y);
+
+  //   x = vminq_f32(x, max_x);
+  //   y = vminq_f32(y, max_y);
+
+  //   vst1q_f32(&particles_.x[i], x);
+  //   vst1q_f32(&particles_.y[i], y);
+  // }
+
+  // for (; i < count; ++i) {
+  //   particles_.x[i] += dx;
+  //   particles_.y[i] += dy;
+
+  //   clampToField(i);
+  // }
 }
 
 bool MCL::update(
@@ -187,7 +179,7 @@ bool MCL::update(
   float heading,
   const RangeReadings& readings
 ) {
-  if ( !std::isfinite(dX) || !std::isfinite(dY) || !std::isfinite(heading)) {return false;}
+  if (!std::isfinite(dX) || !std::isfinite(dY) || !std::isfinite(heading)) {return false;}
   predictField(dX, dY);
   update(readings, heading);
 
@@ -303,7 +295,6 @@ void MCL::update(const RangeReadings& readings, float heading) {
   const float32x4_t inv = vdupq_n_f32(inverse_total);
 
   std::size_t i = 0;
-
   for (; i + 4 <= count; i += 4) {
     float32x4_t w = vld1q_f32(&particles_.weight[i]);
 
@@ -353,8 +344,9 @@ void MCL::resample(float likelihood_ratio) {
   float cumulative = particles_.weight[0];
 
   // Systematic resampling into the separate SoA buffers.
+  float target = start;
   for (std::size_t i = 0; i < keep; ++i) {
-    const float target = start + static_cast<float>(i) * step;
+    target += step;
 
     while (target >= cumulative && source + 1 < count) {
       ++source;
@@ -387,7 +379,6 @@ Pose MCL::weightedMean() const {
   float32x4_t sum_y = vdupq_n_f32(0.0f);
 
   std::size_t i = 0;
-
   for (; i + 4 <= count; i += 4) {
     const float32x4_t x = vld1q_f32(&particles_.x[i]);
     const float32x4_t y = vld1q_f32(&particles_.y[i]);
@@ -413,24 +404,15 @@ Pose MCL::estimate() const {return estimate_;}
 
 float MCL::effectiveSampleSize() const {
   const std::size_t count = particles_.size();
-
   const float* weights = particles_.weight.data();
-
   float32x4_t sum = vdupq_n_f32(0.0f);
-
   std::size_t i = 0;
-
   for (; i + 4 <= count; i += 4) {
-      const float32x4_t w = vld1q_f32(weights + i);
-
-      sum = vmlaq_f32(sum, w, w);
+    const float32x4_t w = vld1q_f32(weights + i);
+    sum = vmlaq_f32(sum, w, w);
   }
-
   float total = horizontalSum(sum);
-
-  for (; i < count; ++i) {
-      total += weights[i] * weights[i];
-  }
+  for (; i < count; ++i) {total += weights[i] * weights[i];}
 
   return total > 0.0f ? 1.0f / total : 0.0f;
 }
